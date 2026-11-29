@@ -3020,7 +3020,7 @@ const QV = {
         QV.resetBar(); QV.renderQuestion(QZ.q);
         $('exp').dataset.state = 'prev';
         $('oppState').textContent = '';
-        QZ.myWrong = false; QV.hideExpPop();
+        QZ.myWrong = false; QZ.oppWrong = false; QV.hideExpPop();
         break;
       }
       case 'open':
@@ -3042,6 +3042,7 @@ const QV = {
           document.querySelectorAll('#choices .g-choice:not(.wrong)').forEach(x => x.classList.add('locked'));
           Snd.play('wrong'); vib([60]);
         }else{
+          QZ.oppWrong = true;
           $('oppState').textContent = '相手がミス';
         }
         break;
@@ -3054,7 +3055,7 @@ const QV = {
         const box = $('choices'); box.classList.add('resolved');
         Array.from(box.children).forEach((b, i) => { b.classList.remove('locked'); if(i === ev.ci) b.classList.add('correct'); b.disabled = true; });
         let result = ev.ty === 'win' ? (ev.p === G.me ? 'me' : 'opp') : ev.ty === 'timeout' ? 'timeout' : 'wrong';
-        const entry = {n:ev.n, word:q.word, isNone, hard:q.hard, result, gained:ev.g, trail:!!ev.tr};
+        const entry = {n:ev.n, word:q.word, isNone, hard:q.hard, result, gained:ev.g, trail:!!ev.tr, myMiss:!!QZ.myWrong, oppMiss:!!QZ.oppWrong};
         if(ev.ty === 'win' && (ev.p === 0 || ev.p === 1)){ if(ev.p === G.me) QZ.myMs = ev.ms; else QZ.oppMs = ev.ms; }
         if(result === 'opp' && QZ.oppMs != null){
           const oSec = (QZ.oppMs / 1000).toFixed(2);
@@ -3722,6 +3723,22 @@ const Game = {
     Net.sendGuest({t:'end', res});
     Game.onEnd(res);
   },
+  postMissSummary(){
+    const items = QZ.history.filter(e => e.result === 'timeout' || e.result === 'wrong' || e.myMiss || e.oppMiss).slice().reverse();
+    if(!items.length){ Net.sysChat('📋 今回のミス・時間切れは無かったよ👏'); return; }
+    const nm = i => (G.resPlayers && G.resPlayers[i] && G.resPlayers[i].name) || (i === 0 ? 'ホスト' : 'ゲスト');
+    const meI = G.me, opI = 1 - G.me;
+    Net.sysChat('📋 ミス・時間切れまとめ（' + items.length + '問）');
+    for(const e of items){
+      const myT = e.result === 'timeout' ? '時間切れ' : (e.myMiss || e.result === 'wrong') ? 'ミス' : null;
+      const opT = e.result === 'timeout' ? '時間切れ' : (e.oppMiss || e.result === 'wrong') ? 'ミス' : null;
+      const tags = [];
+      if(myT) tags.push(nm(meI) + '：' + myT);
+      if(opT) tags.push(nm(opI) + '：' + opT);
+      if(!tags.length) tags.push('両者ミス');
+      Net.sysChat(('Q' + e.n + ' ' + e.word.en + '＝' + e.word.ja + '（' + tags.join('、') + '）').slice(0, 120));
+    }
+  },
   onEnd(res){
     G.result = res; GM.finished = true; GM.running = false;
     G.resPlayers = G.players.map(p => p && {name:p.name, flag:p.flag, color:p.color, castle:p.castle});
@@ -3730,6 +3747,7 @@ const Game = {
     GM.endT = setTimeout(() => {
       if(G.phase !== 'game') return;
       G.phase = 'result'; UI.showResult(res);
+      if(G.role === 'host') Game.postMissSummary();
     }, 2600);
   },
   forfeit(p){
