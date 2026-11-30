@@ -810,6 +810,11 @@ body.ot #screen-game::after{content:''; position:absolute; inset:0; pointer-even
 
 #toast{position:fixed; left:50%; bottom:calc(84px + var(--safe-bottom)); transform:translateX(-50%); z-index:130; max-width:88vw; padding:9px 16px; border-radius:999px; background:rgba(20,20,20,.92); color:#fff; font-size:.8rem; text-align:center; opacity:0; pointer-events:none; transition:opacity .2s;}
 #toast.show{opacity:1;}
+#bubLayer{position:fixed; top:calc(10px + var(--safe-top, 0px)); left:50%; transform:translateX(-50%); z-index:125; display:flex; flex-direction:column; align-items:center; gap:6px; pointer-events:none; width:max-content; max-width:92vw;}
+.bub{position:relative; background:var(--bg-elevated); color:var(--text-main); border:1px solid var(--border); border-radius:14px; padding:8px 13px; font-size:.8rem; line-height:1.45; max-width:92vw; box-shadow:0 4px 14px rgba(0,0,0,.18); opacity:0; transform:translateY(-6px) scale(.96); transition:opacity .22s, transform .22s;}
+.bub::after{content:''; position:absolute; left:50%; bottom:-5px; width:10px; height:10px; margin-left:-5px; background:inherit; border-right:1px solid var(--border); border-bottom:1px solid var(--border); transform:rotate(45deg);}
+.bub.in{opacity:1; transform:translateY(0) scale(1);}
+.bub.out{opacity:0; transform:translateY(-4px) scale(.97);}
 #landscape{display:none; position:fixed; inset:0; z-index:200; background:var(--bg); color:var(--text-main); align-items:center; justify-content:center; text-align:center; font-weight:800; font-size:1.1rem;}
 #landscape small{display:block; margin-top:6px; font-size:.74rem; font-weight:600; color:var(--text-sub);}
 @media (orientation:landscape) and (max-height:520px){ #landscape{display:flex;} }
@@ -1162,6 +1167,7 @@ body.ot #screen-game::after{content:''; position:absolute; inset:0; pointer-even
   </div>
 
   <div id="toast" role="status"></div>
+  <div id="bubLayer" aria-live="polite"></div>
   <div id="landscape"><div>縦向きにしてください<small>このゲームは縦画面専用です</small></div></div>
 
   <!-- ===== 読み込み中 ===== -->
@@ -2364,7 +2370,7 @@ const G = {
   role:null, me:0, roomId:'', code:'', phase:'home',
   profile:{name:'', flag:'jp', castle:0, changedAt:0},
   players:[null, null],           // {name, flag, castle, color, online}
-  rules:null, S:null, banned:new Set(), snaps:[], chat:[], unread:0,
+  rules:null, S:null, banned:new Set(), snaps:[], chat:[], unread:0, rematch:{me:false, opp:false}, hostGone:false,
   result:null, paused:false, hostName:''
 };
 function defaultRules(){
@@ -2615,6 +2621,34 @@ const Net = {
       setTimeout(() => { if(!settled){ settled = true; reject(new Error('timeout')); } }, 12000);
     });
   },
+  /* ---- ホスト引き継ぎ: 元ホストが抜けたあと、同じコード・同じルールで自分がホストになる ---- */
+  async takeoverRoom(){
+    if(G.local || !G.code) return false;
+    const code = G.code, keepRules = G.rules, keepChat = G.chat.slice(), tpl = G.template;
+    Net.takingOver = true;
+    UI.showWait(true, 'ホストを引き継いでいます…');
+    try{
+      for(let i = 0; i < 8; i++){
+        try{
+          await Net.createRoom(code, tpl);
+          G.rules = keepRules; G.chat = keepChat; G.unread = 0; G.hostGone = false; G.rematch = {me:false, opp:false};
+          setBook(G.rules.book || 'teppeki').catch(() => {});
+          UI.showWait(false);
+          Game.toLobby();
+          Net.sysChat('ホストを引き継ぎました（ルームコード: ' + code + '）。相手の参加を待っています');
+          UI.toast('ホストを引き継いだよ');
+          return true;
+        }catch(e){
+          if(!e || e.message !== 'taken') return false;
+          await new Promise(r => setTimeout(r, 2500));
+        }
+      }
+      return false;
+    }finally{
+      Net.takingOver = false;
+      UI.showWait(false);
+    }
+  },
   /* ---- テンプレ部屋: 空いていれば自分が部屋主、使われていれば参加 ---- */
   async enterTemplate(id){
     try{ await Net.createRoom(id, true); return 'host'; }
@@ -2754,6 +2788,7 @@ const Net = {
       case 'rule': if(G.phase === 'lobby') Net.applyRule(1, m.key, m.val); break;
       case 'color': if(G.phase === 'lobby') Net.applyColor(1, m.c); break;
       case 'chat': if(G.phase !== 'game') Net.relayChat(1, m.text); break;
+      case 'rematch': UI.onRematchMsg(m); break;
       case 'leave': Net.hostOnGuestLeave(); break;
       case 'ans': if(G.phase === 'game') qeAnswer(1, m.n, m.i, m.ms); break;
       case 'buy': if(G.phase === 'game' && G.S) { if(Sim.buy(G.S, 1, m.k)) Game.onBought(1); } break;
@@ -2833,6 +2868,7 @@ const Net = {
       case 'joined': Net.applyLobby(m.state); G.phase = m.state.phase; UI.afterJoined(!!m.re); break;
       case 'lobby': Net.applyLobby(m.state); break;
       case 'chat': UI.addChat(m); break;
+      case 'rematch': UI.onRematchMsg(m); break;
       case 'kick': UI.onKicked(); break;
       case 'start': Game.beginGuest(m); break;
       case 'q': case 'open': case 'lock': case 'res': QV.on(m); break;
@@ -2852,7 +2888,7 @@ const Net = {
     UI.onLobbyChanged();
   },
   guestOnClose(){
-    if(G.phase === 'home') return;
+    if(G.phase === 'home' || Net.takingOver) return;
     Net.conn = null;
     if(!Net.reconnecting) Net.startReconnect();
   },
@@ -2860,7 +2896,7 @@ const Net = {
     Net.reconnecting = true; const t0 = Date.now();
     UI.showWait(true, '接続が切れました。再接続しています…');
     const tryOnce = async () => {
-      if(!Net.reconnecting) return;
+      if(!Net.reconnecting || Net.takingOver) return;
       if((Date.now() - t0) / 1000 > CONFIG.RECONNECT_SEC){ Net.reconnecting = false; UI.showWait(false); UI.onHostLeft(); return; }
       try{
         await Net.joinRoom(G.code, true);
@@ -3368,6 +3404,12 @@ const TIPS_HTML = `
 
 /* ---------------- 更新履歴・遊び方 ---------------- */
 const CHANGELOG = [
+  {v:'2.1', d:'2026-11-30', items:[
+    '試合後に、両プレイヤーがミスした問題と時間切れになった問題を、結果画面のチャットに自動でまとめて流すようにしました。',
+    'ホストが抜けたとき、ゲストが同じルームコード・同じルールのままホストを引き継げるようにしました（試合中だった場合はロビーに戻ります）。結果画面でホストが退出していたときも「部屋を引き継ぐ」ボタンから引き継げます。',
+    '結果画面に「再戦する」ボタンを追加しました。両方が押すと、同じルールですぐに再戦が始まります（CPU戦は即再戦）。',
+    'ロビーでチャットやルール変更の通知が来たとき、チャットタブを開いていなくても吹き出しポップアップで知らせるようにしました。'
+  ]},
   {v:'2.1', d:'2026-11-23', items:[
     '新機能「語彙力診断」を追加。ホームから1人で受けられます。ターゲット1200／1900・鉄壁・単熟語EX・パス単1級からレベル別に25問をランダム出題し、正答率と回答速度（速く正解するほど「知っている」寄りに判定）から推定語彙数とレベルを、単語帳アプリのレベルマップ上に表示します。',
     '診断は1問5秒の制限時間つき。問題が出てから1秒後に選択肢が表示されます。「1〜4に正解なし」が正解の問題もたまに出ます。'
@@ -3771,6 +3813,12 @@ const Game = {
   resumeGuestView(){ /* ホストが start(re:1) を送ってくるので、ここでは何もしない */ },
   onBought(p){ /* 相手の購入(ホスト側が受ける)。表示はスナップショットで反映 */ },
 
+  tryRematch(){
+    if(G.role !== 'host' || G.phase !== 'result' || !G.rematch || !G.rematch.me || !G.rematch.opp) return;
+    G.rematch = {me:false, opp:false};
+    Game.hostToLobby();
+    Game.hostStart();
+  },
   /* ---------- 再戦(ロビーへ) ---------- */
   hostToLobby(){
     if(G.role !== 'host') return;
@@ -4026,6 +4074,15 @@ const UI = {
     const t = $('toast'); t.textContent = msg; t.classList.add('show');
     clearTimeout(UI._toastT); UI._toastT = setTimeout(() => t.classList.remove('show'), 2400);
   },
+  bubble(text){
+    const layer = $('bubLayer'); if(!layer) return;
+    const el = document.createElement('div'); el.className = 'bub';
+    el.textContent = String(text || '').slice(0, 60);
+    layer.appendChild(el);
+    while(layer.children.length > 3) layer.removeChild(layer.firstChild);
+    requestAnimationFrame(() => requestAnimationFrame(() => el.classList.add('in')));
+    setTimeout(() => { el.classList.add('out'); setTimeout(() => el.remove(), 320); }, 3600);
+  },
   confirm(msg, okText, cb, opts){
     opts = opts || {};
     $('cfTitle').textContent = opts.title || '確認'; $('cfMsg').textContent = msg; $('cfOk').textContent = okText || 'OK';
@@ -4167,8 +4224,9 @@ const UI = {
     if(UI._pushed){ UI._pushed = false; UI._ignorePop = true; try{ history.back(); }catch(e){} }
     UI.confirm('ホストにより退出させられました。', 'OK', null, {single:true, title:'お知らせ'});
   },
-  onHostLeft(){
+  async onHostLeft(){
     if(G.phase === 'result'){ G.hostGone = true; UI.toast('ホストが退出しました'); UI.renderResultFoot(); return; }
+    if(!G.local && G.code){ const ok = await Net.takeoverRoom(); if(ok) return; }
     Net.cleanup(); Game.stop(); G.role = null; G.phase = 'home';
     UI.showScreen('home'); UI.renderHome(); UI.refreshTemplates();
     if(UI._pushed){ UI._pushed = false; UI._ignorePop = true; try{ history.back(); }catch(e){} }
@@ -4295,6 +4353,10 @@ const UI = {
     const html = G.chat.map(c => c.from < 0 ? `<div class="msg sys">${esc(c.text)}</div>` :
       `<div class="msg ${c.from === G.me ? 'mine' : 'other'}"><small>${esc(c.name)}</small><span>${esc(c.text)}</span></div>`).join('');
     for(const id of ['chatLog', 'chatLog2']){ const el = $(id); el.innerHTML = html; el.scrollTop = 1e9; }
+    if(G.phase === 'lobby' && UI.tab !== 'chat' && m.from !== G.me){
+      const last = G.chat[G.chat.length - 1];
+      UI.bubble(m.from < 0 ? m.text : (last && last.name ? last.name : '相手') + '：' + m.text);
+    }
     if(m.from >= 0 && m.from !== G.me){
       Snd.play('tick');
       if(G.phase === 'lobby' && UI.tab !== 'chat'){ G.unread++; UI.setTab(UI.tab); }
@@ -4339,6 +4401,7 @@ const UI = {
   /* ---------- 結果 ---------- */
   showResult(res){
     UI.showScreen('result');
+    G.rematch = {me:false, opp:false}; G.hostGone = false;
     const P = G.resPlayers || G.players, me = G.me, op = 1 - me;
     const isDraw = res.w === -1, win = res.w === me;
     Snd.play(isDraw ? 'draw' : win ? 'win' : 'lose'); vib(win ? [60, 40, 60] : [120]);
@@ -4359,13 +4422,37 @@ const UI = {
     UI.renderResultFoot();
     UI.addChat({from:-1, text:'試合が終わりました。ここでチャットできます'});
   },
+  onRematchMsg(m){
+    if(G.phase !== 'result') return;
+    G.rematch = G.rematch || {me:false, opp:false};
+    G.rematch.opp = !!m.want;
+    if(m.want) UI.bubble('相手が再戦を希望しています');
+    UI.renderResultFoot();
+    if(G.role === 'host') Game.tryRematch();
+  },
+  wantRematch(){
+    if(G.phase !== 'result') return;
+    G.rematch = G.rematch || {me:false, opp:false};
+    if(G.rematch.me) return;
+    G.rematch.me = true;
+    if(G.local){ G.rematch = {me:false, opp:false}; Game.hostToLobby(); Game.hostStart(); return; }
+    if(G.role === 'host'){ Net.sendGuest({t:'rematch', want:true}); UI.renderResultFoot(); Game.tryRematch(); }
+    else{ Net.sendHost({t:'rematch', want:true}); UI.renderResultFoot(); }
+  },
   renderResultFoot(){
     const f = $('resFoot'); if(!f) return;
-    if(G.role === 'host'){
+    const rm = G.rematch || {me:false, opp:false};
+    const rmHtml = `<button type="button" class="start-btn" data-act="rematch" ${rm.me ? 'disabled' : ''}>${rm.me ? '再戦OK（相手の返事待ち）' : '再戦する'}</button><div class="wait-note">再戦: あなた ${rm.me ? 'OK' : '—'} / 相手 ${rm.opp ? 'OK' : '—'}（両方OKですぐ始まります）</div>`;
+    if(G.local){
+      f.innerHTML = `<button type="button" class="start-btn" data-act="rematch">再戦する</button><button type="button" class="ghost-btn" data-act="again">ロビーへ</button><button type="button" class="ghost-btn" data-act="home">ホームへ</button>`;
+    }else if(G.role === 'host'){
       const ok = !!(G.players[1] && G.players[1].online);
-      f.innerHTML = `<button type="button" class="start-btn" data-act="again" ${ok ? '' : 'disabled'}>${ok ? 'もう一度(ロビーへ)' : '相手が退出しました'}</button><button type="button" class="ghost-btn" data-act="home">ホームへ</button>`;
+      f.innerHTML = (ok ? rmHtml : `<button type="button" class="start-btn" disabled>相手が退出しました</button>`) +
+        `<button type="button" class="ghost-btn" data-act="again" ${ok ? '' : 'disabled'}>ロビーへ</button><button type="button" class="ghost-btn" data-act="home">ホームへ</button>`;
+    }else if(G.hostGone){
+      f.innerHTML = `<div class="wait-note">ホストが退出しました</div><button type="button" class="start-btn" data-act="takeover">部屋を引き継ぐ</button><button type="button" class="ghost-btn" data-act="home">ホームへ</button>`;
     }else{
-      f.innerHTML = `<div class="wait-note">${G.hostGone ? 'ホストが退出しました' : 'ホストの操作を待っています…'}</div><button type="button" class="ghost-btn" data-act="home">ホームへ</button>`;
+      f.innerHTML = rmHtml + `<button type="button" class="ghost-btn" data-act="home">ホームへ</button>`;
     }
   },
 
@@ -4501,6 +4588,8 @@ function handleAct(el){
     case 'back': UI.requestBack(); break;
     case 'home': UI.confirm('ホームに戻ります。よろしいですか?', 'ホームへ', () => UI.leaveToHome()); break;
     case 'again': Game.hostToLobby(); break;
+    case 'rematch': UI.wantRematch(); break;
+    case 'takeover': Net.takeoverRoom().then(ok => { if(!ok){ UI.toast('引き継げませんでした'); UI.renderResultFoot(); } }); break;
     case 'kick': UI.confirm(G.players[1] ? '「' + G.players[1].name + '」を追放しますか?(この部屋には再入室できなくなります)' : '', '追放する', () => Net.kick()); break;
     case 'lb-tab': UI.setTab(d.tab); break;
     case 'chat-send': { const inp = $(d.chat); Net.sendChat(inp.value); inp.value = ''; break; }
