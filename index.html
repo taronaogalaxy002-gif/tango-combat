@@ -4102,7 +4102,7 @@ const UI = {
     if(Tour.active){ Tour.end(); return; }
     const ph = G.phase; if(ph === 'home') return;
     let msg;
-    if(ph === 'lobby') msg = G.role === 'host' ? '部屋を閉じてホームに戻ります。相手も退出になります。よろしいですか?' : '部屋から退出してホームに戻ります。よろしいですか?';
+    if(ph === 'lobby') msg = G.role === 'host' ? (G.players[1] && G.players[1].online && !G.players[1].cpu ? 'ホームに戻ります。部屋とホストは相手に引き継がれます。よろしいですか?' : '部屋を閉じてホームに戻ります。よろしいですか?') : '部屋から退出してホームに戻ります。よろしいですか?';
     else if(ph === 'game') msg = '試合の途中で退出すると、あなたの負けになります。よろしいですか?';
     else msg = 'ホームに戻ります。よろしいですか?';
     UI.confirm(msg, '退出する', () => UI.leaveToHome());
