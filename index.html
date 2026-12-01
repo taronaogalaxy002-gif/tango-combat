@@ -2370,7 +2370,7 @@ const G = {
   role:null, me:0, roomId:'', code:'', phase:'home',
   profile:{name:'', flag:'jp', castle:0, changedAt:0},
   players:[null, null],           // {name, flag, castle, color, online}
-  rules:null, S:null, banned:new Set(), snaps:[], chat:[], unread:0, rematch:{me:false, opp:false}, hostGone:false,
+  rules:null, S:null, banned:new Set(), snaps:[], chat:[], unread:0, rematch:{me:false, opp:false}, readyBy:[false, false], hostGone:false,
   result:null, paused:false, hostName:''
 };
 function defaultRules(){
@@ -2631,7 +2631,7 @@ const Net = {
       for(let i = 0; i < 8; i++){
         try{
           await Net.createRoom(code, tpl);
-          G.rules = keepRules; G.chat = keepChat; G.unread = 0; G.hostGone = false; G.rematch = {me:false, opp:false};
+          G.rules = keepRules; G.chat = keepChat; G.unread = 0; G.hostGone = false; G.rematch = {me:false, opp:false}; G.readyBy = [false, false];
           setBook(G.rules.book || 'teppeki').catch(() => {});
           UI.showWait(false);
           Game.toLobby();
@@ -2697,7 +2697,7 @@ const Net = {
   },
   removeCpu(){
     if(G.role !== 'host' || G.phase !== 'lobby' || G.local || !(G.players[1] && G.players[1].cpu)) return;
-    G.players[1] = null; Net.sysChat('CPUが退出しました');
+    G.players[1] = null; G.readyBy = [false, false]; Net.sysChat('CPUが退出しました');
     Net.broadcastLobby(); UI.onLobbyChanged();
   },
 
@@ -2789,6 +2789,7 @@ const Net = {
       case 'color': if(G.phase === 'lobby') Net.applyColor(1, m.c); break;
       case 'chat': if(G.phase !== 'game') Net.relayChat(1, m.text); break;
       case 'rematch': UI.onRematchMsg(m); break;
+      case 'readyStart': UI.onReadyMsg(m); break;
       case 'leave': Net.hostOnGuestLeave(); break;
       case 'ans': if(G.phase === 'game') qeAnswer(1, m.n, m.i, m.ms); break;
       case 'buy': if(G.phase === 'game' && G.S) { if(Sim.buy(G.S, 1, m.k)) Game.onBought(1); } break;
@@ -2803,24 +2804,25 @@ const Net = {
     const nm = slot.name;
     if(G.phase === 'game'){ Game.forfeit(1); return; }
     if(Net.conn){ Net.conn.onclose = null; Net.conn.close(); Net.conn = null; }
-    G.players[1] = null; Net.sysChat(nm + ' が退出しました'); Net.broadcastLobby(); UI.onLobbyChanged();
+    G.readyBy = [false, false]; G.players[1] = null; Net.sysChat(nm + ' が退出しました'); Net.broadcastLobby(); UI.onLobbyChanged();
   },
   kick(){
     const slot = G.players[1]; if(!slot || G.phase !== 'lobby') return;
     G.banned.add(slot.name.toLowerCase());
     Net.sendGuest({t:'kick'});
     const c = Net.conn; Net.conn = null; if(c){ c.onclose = null; setTimeout(() => c.close(), 200); }
-    Net.sysChat(slot.name + ' を追放しました'); G.players[1] = null;
+    Net.sysChat(slot.name + ' を追放しました'); G.players[1] = null; G.readyBy = [false, false];
     Net.broadcastLobby(); UI.onLobbyChanged();
   },
   lobbyState(){
-    return {players:G.players.map(p => p && {name:p.name, flag:p.flag, castle:p.castle, color:p.color, online:p.online}), rules:G.rules, phase:G.phase, code:G.code};
+    return {players:G.players.map(p => p && {name:p.name, flag:p.flag, castle:p.castle, color:p.color, online:p.online}), rules:G.rules, phase:G.phase, code:G.code, readyBy:(G.readyBy || [false, false]).slice()};
   },
   broadcastLobby(){ Net.sendGuest({t:'lobby', state:Net.lobbyState()}); },
   applyRule(by, key, val){
     if(!(key in RULE_LABELS) || !validRule(key, val)) return;
     const old = G.rules[key];
     if(JSON.stringify(old) === JSON.stringify(val)) return;
+    G.readyBy = [false, false];
     if(key === 'book'){
       G.rules.book = val;
       G.rules.sections = BOOKS[val].starts.map((_, i) => i);
@@ -2839,7 +2841,7 @@ const Net = {
     if(c !== 'red' && c !== 'blue' && c !== null) return;
     const other = G.players[1 - by];
     if(c && other && other.color === c) return;
-    G.players[by].color = c; Net.broadcastLobby(); UI.onLobbyChanged();
+    G.players[by].color = c; G.readyBy = [false, false]; Net.broadcastLobby(); UI.onLobbyChanged();
   },
   /* ---- 変更の入口(ホストは直接適用、ゲストはホストへ依頼) ---- */
   changeRule(key, val){ if(G.role === 'host') Net.applyRule(0, key, val); else Net.sendHost({t:'rule', key, val}); },
@@ -2883,6 +2885,7 @@ const Net = {
   },
   applyLobby(st){
     G.players = st.players; G.rules = st.rules; G.code = st.code || G.code;
+    if(Array.isArray(st.readyBy)) G.readyBy = st.readyBy.slice();
     if(st.rules && st.rules.book && st.rules.book !== curBook) setBook(st.rules.book).catch(() => {});
     if(st.phase === 'lobby' && G.phase !== 'lobby' && G.phase !== 'home'){ /* 再戦などで戻る */ }
     UI.onLobbyChanged();
@@ -3404,6 +3407,9 @@ const TIPS_HTML = `
 
 /* ---------------- 更新履歴・遊び方 ---------------- */
 const CHANGELOG = [
+  {v:'2.1', d:'2026-12-01', items:[
+    'ロビーの試合開始を、ホストだけが押す方式から、両プレイヤーが「準備完了」を押して両方OKで開始する方式に変更しました（CPU戦は押してすぐ開始）。ルールやカラーを変更すると、準備はリセットされます。'
+  ]},
   {v:'2.1', d:'2026-11-30', items:[
     '試合後に、両プレイヤーがミスした問題と時間切れになった問題を、結果画面のチャットに自動でまとめて流すようにしました。',
     'ホストが抜けたとき、ゲストが同じルームコード・同じルールのままホストを引き継げるようにしました（試合中だった場合はロビーに戻ります）。結果画面でホストが退出していたときも「部屋を引き継ぐ」ボタンから引き継げます。',
@@ -3813,6 +3819,11 @@ const Game = {
   resumeGuestView(){ /* ホストが start(re:1) を送ってくるので、ここでは何もしない */ },
   onBought(p){ /* 相手の購入(ホスト側が受ける)。表示はスナップショットで反映 */ },
 
+  tryReadyStart(){
+    if(G.role !== 'host' || G.phase !== 'lobby' || !G.readyBy || !G.readyBy[0] || !G.readyBy[1]) return;
+    G.readyBy = [false, false];
+    Game.hostStart();
+  },
   tryRematch(){
     if(G.role !== 'host' || G.phase !== 'result' || !G.rematch || !G.rematch.me || !G.rematch.opp) return;
     G.rematch = {me:false, opp:false};
@@ -3826,7 +3837,7 @@ const Game = {
     Net.sendGuest({t:'tolobby'}); Net.broadcastLobby();
   },
   toLobby(){
-    Game.stop(); G.phase = 'lobby'; G.S = null; GM.snaps = []; GM.finished = false;
+    Game.stop(); G.phase = 'lobby'; G.S = null; GM.snaps = []; GM.finished = false; G.readyBy = [false, false];
     UI.showScreen('lobby'); UI.onLobbyChanged();
   },
 
@@ -4201,7 +4212,7 @@ const UI = {
     Net.createLocalRoom(); UI.enterLobby();
   },
   enterLobby(){
-    G.phase = 'lobby'; G.chat = []; G.unread = 0; UI.tab = 'rules';
+    G.phase = 'lobby'; G.chat = []; G.unread = 0; UI.tab = 'rules'; G.readyBy = [false, false];
     $('chatLog').innerHTML = ''; $('chatLog2').innerHTML = '';
     UI.showScreen('lobby'); UI.renderLobby();
     Net.sysChat(G.local ? 'CPU対戦(ひとり用)の部屋です' : '「' + G.profile.name + '」が部屋を作りました' + (G.template ? '(合言葉の部屋)' : ''));
@@ -4332,10 +4343,16 @@ const UI = {
   },
   renderLobbyFoot(){
     const f = $('lbFoot');
-    if(G.role === 'host'){
-      const ready = !!(G.players[1] && G.players[1].online);
-      f.innerHTML = `<button type="button" class="start-btn" data-act="start" ${ready ? '' : 'disabled'}>${ready ? 'ゲーム開始' : '相手の入室を待っています…(CPUとも遊べます)'}</button>`;
-    }else f.innerHTML = '<div class="wait-note">ホストが開始するのを待っています…</div>';
+    const op = G.players[1];
+    const oppIn = !!(op && (op.online || op.cpu));
+    if(!oppIn && !G.local){
+      f.innerHTML = `<button type="button" class="start-btn" disabled>相手の入室を待っています…(CPUとも遊べます)</button>`;
+      return;
+    }
+    const cpuOpp = G.local || !!(op && op.cpu);
+    const rb = G.readyBy || [false, false], me = !!rb[G.me], opp = !!rb[1 - G.me];
+    const note = cpuOpp ? '' : `<div class="wait-note">準備: あなた ${me ? 'OK' : '—'} / 相手 ${opp ? 'OK' : '—'}（両方OKですぐ始まります）</div>`;
+    f.innerHTML = `<button type="button" class="start-btn" data-act="ready" ${me ? 'disabled' : ''}>${me ? '準備完了（相手の準備待ち）' : '準備完了'}</button>` + note;
   },
   setTab(tab, keep){
     UI.tab = tab;
@@ -4421,6 +4438,22 @@ const UI = {
       `<div class="r foot"><span></span><em>${res.n}問 ・ ${Math.floor(res.t / 60)}分${res.t % 60}秒</em><span></span></div>`;
     UI.renderResultFoot();
     UI.addChat({from:-1, text:'試合が終わりました。ここでチャットできます'});
+  },
+  wantReady(){
+    if(G.phase !== 'lobby') return;
+    G.readyBy = G.readyBy || [false, false];
+    if(G.readyBy[G.me]) return;
+    G.readyBy[G.me] = true;
+    const op = G.players[1];
+    if(G.local || (op && op.cpu)){ G.readyBy = [false, false]; Game.hostStart(); return; }
+    if(G.role === 'host'){ Net.broadcastLobby(); UI.renderLobbyFoot(); Game.tryReadyStart(); }
+    else{ Net.sendHost({t:'readyStart', want:true}); UI.renderLobbyFoot(); }
+  },
+  onReadyMsg(m){
+    if(G.role !== 'host') return;
+    G.readyBy = G.readyBy || [false, false];
+    G.readyBy[1] = !!m.want;
+    Net.broadcastLobby(); UI.renderLobbyFoot(); Game.tryReadyStart();
   },
   onRematchMsg(m){
     if(G.phase !== 'result') return;
@@ -4511,7 +4544,7 @@ const Tour = {
     {sel:'#lbPlayers', t:'ここに2人の名前が並びます。相手が入るとゲームを始められます。'},
     {sel:'#paneRules', t:'チームカラー・お城・出題方向(和英/英和/ミックス)・時間・出題範囲を決めます。どちらでも変更でき、チャットに記録されます。'},
     {sel:'#tabChat', t:'ロビーでは自由にチャットできます。ゲーム中はピンズだけです。'},
-    {sel:'#lbFoot', t:'準備ができたら部屋主が「ゲーム開始」を押します。'}
+    {sel:'#lbFoot', t:'準備ができたら、お互いに「準備完了」を押します。両方OKで試合開始です。'}
   ]; },
   gameSteps(){ return [
     {sel:'#cvWrap', t:'戦場です。上が相手の本陣、下が自分の本陣。細かい六角形が集まって1つの陣地になり、数字はその陣地の防御力です。敵の陣地をタップで「攻撃優先」、自分の陣地をタップで「防御優先」(それぞれ3つまで。4つ目を選ぶと一番古い指定が外れます)。'},
@@ -4615,7 +4648,7 @@ function handleAct(el){
       const all = SECTIONS.map(s => s.index), H = curBookDef().hardFrom - 1;
       Net.changeRule('sections', d.v === 'all' ? all : d.v === 'norm' ? all.filter(i => i < H) : all.filter(i => i >= H)); break;
     }
-    case 'start': Game.hostStart(); break;
+    case 'ready': UI.wantReady(); break;
     case 'buy': Game.buy(Number(d.k)); break;
     case 'choose': QV.tap(Number(d.i)); break;
     case 'pin': UI.sendPin(Number(d.i)); break;
