@@ -460,6 +460,9 @@ button{font-family:var(--font-sans);}
 .exp-pop-card{width:100%; max-width:520px; max-height:84%; overflow-y:auto; background:var(--bg-elevated); border:2px solid var(--hard-c); border-radius:18px; padding:16px; box-shadow:0 18px 50px rgba(0,0,0,.4); animation:expPopIn .16s ease-out;}
 @keyframes expPopIn{from{transform:scale(.92); opacity:0;}}
 .exp-pop-title{font-weight:900; color:var(--hard-c); font-size:1.02rem; letter-spacing:.06em; margin-bottom:6px;}
+.exp-pop-title.ok{color:#29945e;}
+.g-gap{flex:0 0 auto; text-align:center; font-size:.84rem; font-weight:900; color:var(--accent); font-variant-numeric:tabular-nums; letter-spacing:.04em;}
+.g-gap[hidden]{display:none;}
 .exp-pop-body{font-size:.95rem; line-height:1.55;}
 .exp-pop-body .head{display:flex; align-items:center; flex-wrap:wrap; gap:6px; font-size:.8rem; color:var(--text-sub); font-weight:700;}
 .exp-pop-body .chip{font-size:.8rem; padding:3px 11px;}
@@ -642,7 +645,7 @@ input[type=range]{flex:1 1 auto; min-width:0; max-width:200px; accent-color:var(
 .hud-time.ot b{color:#ff5a4d; animation:blink 1s steps(2,end) infinite;}
 @keyframes blink{50%{opacity:.45;}}
 
-.g-field{flex:1 1 0; min-height:140px; display:grid; grid-template-columns:var(--stratW) minmax(0,1fr) var(--shopW); gap:var(--gap); padding:2px 8px 4px;}
+.g-field{flex:1 1 0; min-height:64px; display:grid; grid-template-columns:var(--stratW) minmax(0,1fr) var(--shopW); gap:var(--gap); padding:2px 8px 4px;}
 .g-strat{display:flex; flex-direction:column; align-items:center; gap:3px; min-height:0; padding:2px 0; touch-action:none; user-select:none; -webkit-user-select:none; cursor:pointer;}
 .g-strat .lab{flex:0 0 auto; font-size:.64rem; font-weight:900; line-height:1; color:var(--hard-c);}
 .g-strat .lab.bot{color:var(--accent);}
@@ -696,7 +699,7 @@ input[type=range]{flex:1 1 auto; min-width:0; max-width:200px; accent-color:var(
 .g-q .q-no{bottom:3px;}
 .opp-state{position:absolute; right:10px; top:6px; font-size:.62rem; font-weight:800; color:var(--hard-c); pointer-events:none;}
 .g-choices{grid-auto-rows:var(--rowH); gap:var(--gap);}
-.g-exp{flex:0 0 auto; box-sizing:border-box; height:var(--expH); min-height:var(--expH); padding-top:5px;}
+.g-exp{flex:0 1 auto; box-sizing:border-box; height:var(--expH); min-height:44px; padding-top:5px;}
 :root[data-dev="compact"] .g-choice .n{display:none;}
 :root[data-dev="compact"] .g-choice{padding:3px 7px;}
 :root[data-dev="compact"] .g-q.qen.sz-l .g-q-text{font-size:1.5rem;}
@@ -740,7 +743,7 @@ body.simple-mode #screen-game .g-q .q-no,
 body.simple-mode #screen-game .g-q .ribbon{display:none !important;}
 body.simple-mode #screen-game #timeBar{flex:0 0 8px; border-radius:4px;}
 body.simple-mode #screen-game #exp{
-  flex:0 0 auto; height:var(--expH); min-height:var(--expH); overflow-y:auto;
+  flex:0 1 auto; height:var(--expH); min-height:40px; overflow-y:auto;
 }
 body.simple-mode #screen-game .g-q{
   height:clamp(88px,14vh,116px); min-height:clamp(88px,14vh,116px);
@@ -766,6 +769,12 @@ body.simple-mode #screen-game .g-choice.none .m{font-size:clamp(.9rem,4vw,1.08re
   body.simple-mode #screen-game .g-q{height:76px; min-height:76px;}
   body.simple-mode #screen-game .g-choices{grid-auto-rows:minmax(58px,1fr); gap:6px;}
   body.simple-mode #screen-game #exp{height:46px; min-height:46px;}
+}
+@media (max-height:560px){
+  body.simple-mode #screen-game #exp{height:40px; min-height:40px;}
+  body.simple-mode #screen-game .g-choices{grid-auto-rows:minmax(50px,1fr);}
+  body.simple-mode #screen-game .g-q{height:68px; min-height:68px;}
+  .g-exp{min-height:36px;}
 }
 
 /* ---------- 延長戦(緊迫感のある配色) ---------- */
@@ -1065,9 +1074,10 @@ body.ot #screen-game::after{content:''; position:absolute; inset:0; pointer-even
         <span class="opp-state" id="oppState"></span>
       </div>
       <div class="g-choices" id="choices"></div>
+      <div class="g-gap" id="gapBar" hidden></div>
       <div class="g-exp" id="exp" data-state="prev"><div class="empty">直前の問題の解説がここに表示されます。</div></div>
     </div>
-    <div class="exp-pop" id="expPop" hidden><div class="exp-pop-card"><div class="exp-pop-title">✕ まちがい</div><div class="exp-pop-body" id="expPopBody"></div></div></div>
+    <div class="exp-pop" id="expPop" hidden><div class="exp-pop-card"><div class="exp-pop-title" id="expPopTitle">✕ まちがい</div><div class="exp-pop-body" id="expPopBody"></div></div></div>
   </section>
 
   <!-- ===== 結果 ===== -->
@@ -1246,6 +1256,12 @@ const TARGET1200_SECTION_TITLES = [
   '単語・熟語','単語・熟語','単語・熟語','単語・熟語','単語・熟語','単語・熟語','単語・熟語','単語・熟語','単語・熟語',
   '単語・熟語','単語・熟語','単語・熟語','単語・熟語','単語・熟語','単語・熟語','単語・熟語','単語・熟語'
 ];
+const EX_SECTION_STARTS = [1,101,201,301,401,501,601,701,801,901,1001,1101,1201,1301,1401,1501,1601,1681,1781,1881,1981,2017,2117,2217,2317];
+const EX_SECTION_TITLES = [
+  '単語編 1','単語編 2','単語編 3','単語編 4','単語編 5','単語編 6','単語編 7','単語編 8','単語編 9','単語編 10','単語編 11','単語編 12','単語編 13','単語編 14','単語編 15','単語編 16','単語編 17',
+  '熟語編 1','熟語編 2','熟語編 3','熟語編 4',
+  'テクニカル：生物','テクニカル：医学・環境','テクニカル：宇宙・交通','テクニカル：社会・宗教'
+];
 const JUKUGO_SECTION_STARTS = [1,181,421,661,831];
 const JUKUGO_SECTION_TITLES = [
   '絶対覚えておきたい','グルーピングで覚える','形で覚える','文法・構文で覚える','ここで差がつく難熟語'
@@ -1259,7 +1275,9 @@ const BOOKS = {
   target1000:{label:'熟語ターゲット1000', short:'ターゲット1000', expected:1000, starts:JUKUGO_SECTION_STARTS, titles:JUKUGO_SECTION_TITLES, hardFrom:5,
           urls:['https://raw.githubusercontent.com/taronaogalaxy002-gif/tango-data/main/jukugo1000_part1.json', 'https://raw.githubusercontent.com/taronaogalaxy002-gif/tango-data/main/jukugo1000_part2.json']},
   kobun315:{label:'重要古文単語315', short:'古文単語315', expected:451, starts:[1,101,201,301,401], titles:['単語','単語','単語','単語','単語'], hardFrom:99,
-          urls:['https://raw.githubusercontent.com/taronaogalaxy002-gif/tango-data/main/kobun315_part1.json', 'https://raw.githubusercontent.com/taronaogalaxy002-gif/tango-data/main/kobun315_part2.json']}
+          urls:['https://raw.githubusercontent.com/taronaogalaxy002-gif/tango-data/main/kobun315_part1.json', 'https://raw.githubusercontent.com/taronaogalaxy002-gif/tango-data/main/kobun315_part2.json']},
+  ex:{label:'単熟語EX', short:'単熟語EX', expected:2411, starts:EX_SECTION_STARTS, titles:EX_SECTION_TITLES, hardFrom:22,
+          urls:['https://raw.githubusercontent.com/taronaogalaxy002-gif/tango-data/main/ex_part1.json', 'https://raw.githubusercontent.com/taronaogalaxy002-gif/tango-data/main/ex_part2.json']}
 };
 let curBook = 'teppeki';
 const bookCache = {};
@@ -2408,7 +2426,7 @@ function validRule(key, v){
     case 'size': return v === 's' || v === 'm' || v === 'l';
     case 'cpuSpeed': return typeof v === 'number' && v >= CONFIG.CPU.speedMin && v <= CONFIG.CPU.speedMax && Math.abs(v * 2 - Math.round(v * 2)) < 1e-9;
     case 'cpuLevel': return v === 'n' || v === 'a';
-    case 'book': return v === 'teppeki' || v === 'target' || v === 'target1200' || v === 'target1000' || v === 'kobun315';
+    case 'book': return v === 'teppeki' || v === 'target' || v === 'target1200' || v === 'target1000' || v === 'kobun315' || v === 'ex';
     case 'sections': return Array.isArray(v) && v.length > 0 && v.every(i => Number.isInteger(i) && i >= 0 && i < 50);
   }
   return false;
@@ -3038,7 +3056,7 @@ const SimpleStats = {
 };
 
 /* ===================== 両画面共通の表示(QV) ===================== */
-const QZ = {n:0, phase:'idle', q:null, t0:0, limit:10, sent:false, locked:false, history:[], answered:0, myWrong:false, listening:false, oni:false, view:0, myMs:null, oppMs:null};
+const QZ = {n:0, phase:'idle', q:null, t0:0, limit:10, sent:false, locked:false, history:[], answered:0, myWrong:false, listening:false, oni:false, view:0, myMs:null, oppMs:null, gapShown:false};
 const QV = {
   reset(){
     QZ.n = 0; QZ.phase = 'idle'; QZ.q = null; QZ.sent = false; QZ.locked = false; QZ.history = []; QZ.answered = 0;
@@ -3046,6 +3064,7 @@ const QV = {
     const exp = $('exp'); exp.dataset.state = 'prev'; exp.innerHTML = '<div class="empty">直前の問題の解説がここに表示されます。</div>';
     $('choices').innerHTML = ''; $('qBox').innerHTML = ''; QV.resetBar();
     QZ.myWrong = false; QZ.listening = false; QZ.oni = false; QZ.view = 0; QV.hideExpPop();
+    QZ.gapShown = false; const gb = $('gapBar'); if(gb) gb.hidden = true;
   },
   on(ev){
     switch(ev.t){
@@ -3060,6 +3079,7 @@ const QV = {
         $('exp').dataset.state = 'prev';
         $('oppState').textContent = '';
         QZ.myWrong = false; QZ.oppWrong = false; QV.hideExpPop();
+        QZ.gapShown = false; $('gapBar').hidden = true;
         break;
       }
       case 'open':
@@ -3084,6 +3104,7 @@ const QV = {
           QZ.oppWrong = true;
           $('oppState').textContent = '相手がミス';
         }
+        QV.checkGap();
         break;
       case 'res': {
         if(ev.n !== QZ.n || !QZ.q) return;
@@ -3096,6 +3117,7 @@ const QV = {
         let result = ev.ty === 'win' ? (ev.p === G.me ? 'me' : 'opp') : ev.ty === 'timeout' ? 'timeout' : 'wrong';
         const entry = {n:ev.n, word:q.word, isNone, hard:q.hard, result, gained:ev.g, trail:!!ev.tr, myMiss:!!QZ.myWrong, oppMiss:!!QZ.oppWrong};
         if(ev.ty === 'win' && (ev.p === 0 || ev.p === 1)){ if(ev.p === G.me) QZ.myMs = ev.ms; else QZ.oppMs = ev.ms; }
+        QV.checkGap();
         if(result === 'opp' && QZ.oppMs != null){
           const oSec = (QZ.oppMs / 1000).toFixed(2);
           entry.gap = QZ.myMs != null
@@ -3108,7 +3130,7 @@ const QV = {
         QZ.history.unshift(entry); if(QZ.history.length > CONFIG.HISTORY_MAX) QZ.history.pop();
         QZ.answered++;
         const exp = $('exp'); exp.dataset.state = 'cur'; exp.innerHTML = expHtml(entry, true); exp.scrollTop = 0;
-        if(QZ.myWrong) QV.showExpPop(entry);
+        QV.showExpPop(entry);
         speakEn(q.word.en);
         if(result === 'me'){ HUD.pop(ev.g); Snd.play('correct'); vib([25]); }
         else if(result === 'opp'){ Snd.play('tick'); }
@@ -3175,7 +3197,28 @@ const QV = {
     f.style.transition = 'none'; f.style.transform = 'scaleX(' + frac + ')';
   },
   resetBar(){ clearTimeout(QV._warn); const f = $('timeFill'); $('timeBar').classList.remove('warn'); f.style.transition = 'none'; f.style.transform = 'scaleX(0)'; },
-  showExpPop(entry){ const p = $('expPop'); if(!p) return; $('expPopBody').innerHTML = expHtml(entry, false); p.hidden = false; },
+  checkGap(){
+    if(QZ.gapShown || QZ.myMs == null || QZ.oppMs == null) return;
+    const d = Math.abs(QZ.myMs - QZ.oppMs);
+    if(d > 1000) return;
+    QZ.gapShown = true;
+    const el = $('gapBar'); if(!el) return;
+    el.textContent = '⏱ 回答差 ' + (d / 1000).toFixed(2) + '秒';
+    el.hidden = false;
+  },
+  showExpPop(entry){
+    const p = $('expPop'); if(!p) return;
+    $('expPopBody').innerHTML = expHtml(entry, false);
+    const t = $('expPopTitle');
+    if(t){
+      const m = entry.result === 'me' ? ['○ 正解！', true]
+        : entry.result === 'opp' ? ['相手が先に正解', false]
+        : entry.result === 'timeout' ? ['⏱ 時間切れ', false]
+        : ['✕ まちがい', false];
+      t.textContent = m[0]; t.classList.toggle('ok', m[1]);
+    }
+    p.hidden = false;
+  },
   hideExpPop(){ const p = $('expPop'); if(p) p.hidden = true; }
 };
 
@@ -3407,6 +3450,12 @@ const TIPS_HTML = `
 
 /* ---------------- 更新履歴・遊び方 ---------------- */
 const CHANGELOG = [
+  {v:'2.1', d:'2026-12-02', items:[
+    '単語帳に「単熟語EX」(第2版・2411語)を追加しました。25セクション(単語編／熟語編／テクニカルターム編)から出題でき、テクニカルターム編は★難単語です。',
+    '解説が毎問表示されるようになりました（これまでは間違えた問題のときだけでした）。',
+    '画面の低い端末で、画面下の解説が見切れてしまう問題を改善しました（解説欄が縮んで、中をスクロールできるようになります）。',
+    '両者の回答時間の差が1.0秒以内のとき、遅い方が回答したタイミングで画面下に「⏱ 回答差 ○秒」と表示されるようになりました。'
+  ]},
   {v:'2.1', d:'2026-12-01', items:[
     'ロビーの試合開始を、ホストだけが押す方式から、両プレイヤーが「準備完了」を押して両方OKで開始する方式に変更しました（CPU戦は押してすぐ開始）。ルールやカラーを変更すると、準備はリセットされます。'
   ]},
@@ -4320,7 +4369,7 @@ const UI = {
     </div>` : ''}
     <div class="panel"><h2 class="panel-title">ルール<small>どちらも変更できます</small></h2>
       <div class="row-label">単語帳</div>
-      ${seg('book', [{v:'teppeki', t:'鉄壁'}, {v:'target', t:'ターゲット1900'}, {v:'target1200', t:'ターゲット1200'}, {v:'target1000', t:'ターゲット1000'}, {v:'kobun315', t:'重要古文単語315'}], R.book || 'teppeki')}
+      ${seg('book', [{v:'teppeki', t:'鉄壁'}, {v:'target', t:'ターゲット1900'}, {v:'target1200', t:'ターゲット1200'}, {v:'target1000', t:'ターゲット1000'}, {v:'kobun315', t:'重要古文単語315'}, {v:'ex', t:'単熟語EX'}], R.book || 'teppeki')}
       <div class="row-label">出題方向</div>
       ${seg('dir', [{v:'ja-en', t:'和英'}, {v:'en-ja', t:'英和'}, {v:'mix', t:'ミックス'}], R.direction)}
       <div class="row-label">モード</div>
