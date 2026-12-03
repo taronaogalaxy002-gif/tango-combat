@@ -509,7 +509,7 @@ button{font-family:var(--font-sans);}
    機種(表示)は :root[data-dev] で行の高さ・幅などを切り替える
    =================================================================== */
 :root{
-  --c-red:#c9403a; --c-blue:#2d6bd1;
+  --c-red:#c9403a; --c-blue:#2d6bd1; --c-green:#2e9e4f; --c-purple:#7d4fc9;
   --topH:36px; --hudH:44px; --stratW:30px; --shopW:116px;
   --rowH:46px; --qH:66px; --expH:58px; --gap:6px;
 }
@@ -1148,6 +1148,17 @@ body.ot #screen-game::after{content:''; position:absolute; inset:0; pointer-even
   </div>
 
   <!-- ===== 確認ダイアログ ===== -->
+  <div class="modal dialog-m" id="mBrowser">
+    <div class="dialog">
+      <h3>ブラウザで開いてください</h3>
+      <p>いまアプリ内ブラウザで開いているようです。このままでは対戦の接続がうまくいかないことがあります。<b>SafariやChromeなど、デフォルトのブラウザ</b>で開き直してください。</p>
+      <p style="font-size:12px; color:var(--sub)">URLをコピーして、ブラウザに貼り付けて開いてください。</p>
+      <div class="btns">
+        <button type="button" data-act="browser-close">このまま続ける</button>
+        <button type="button" class="primary" data-act="browser-copy">URLをコピー</button>
+      </div>
+    </div>
+  </div>
   <div class="modal dialog-m" id="mConfirm">
     <div class="dialog">
       <h3 id="cfTitle">確認</h3>
@@ -1219,7 +1230,8 @@ const CONFIG = {
   NAME_LOCK_DAYS: 7,
   RECONNECT_SEC: 60,
   CPU: {speedMin:0.5, speedMax:20, speedDef:4, tickMs:400}, HB_GAME_SEC: 12, HB_IDLE_SEC: 40,
-  PIN_COOLDOWN_MS: 800
+  PIN_COOLDOWN_MS: 800,
+  MAX_PLAYERS: 4
 };
 
 /* ================= 単語アプリから流用:セクション・テーマ ================= */
@@ -1715,26 +1727,64 @@ const Sim = (function(){
   const hexDist = worldDist;
 
   /* ============================ 状態 ============================ */
+  const MAXP = 4;
+  /* 本陣の割り当て(参加スロット順)。3人目以降は「既存の本陣からいちばん遠いマス」を決定的に選ぶ
+     (乱数なし → ホストとゲストが別々に作っても同じ配置になる) */
+  function assignHqs(map, active){
+    const tiles = map.tiles, chosen = [];
+    active.forEach((p, k) => {
+      let ti;
+      if(k < map.hq.length) ti = map.hq[k];
+      else{
+        let bs = -1;
+        ti = -1;
+        for(const t of tiles){
+          if(t.key || t.hq >= 0 || chosen.includes(t.idx)) continue;
+          let md = 1e9; for(const ci of chosen) md = Math.min(md, worldDist(t, tiles[ci]));
+          const sc = md * 1000 + worldDist(t, map.P0);
+          if(sc > bs){ bs = sc; ti = t.idx; }
+        }
+      }
+      tiles[ti].hq = p; chosen.push(ti);
+    });
+    return chosen;
+  }
   function create(opts){
     opts = opts || {};
     const map = makeMap(opts.size || 'm');
     const rng = opts.rng || Math.random;
+    const active = (Array.isArray(opts.active) && opts.active.length ? opts.active.slice() : [0, 1]).filter(p => p >= 0 && p < MAXP);
     const S = {
       map, rng, t:0, matchSec:(opts.matchSec || 300), phase:'main', winner:-2, reason:'', simpleJudge:!!opts.simpleJudge,
+      active, elim:new Array(MAXP).fill(true), elimOrder:[], hqOf:new Array(MAXP).fill(-1),
       own:new Int8Array(map.tiles.length).fill(-1),
       def:new Float32Array(map.tiles.length),
       ratio:new Float32Array(map.tiles.length),
       units:[], nextId:1, events:[],
-      pts:[0,0], combo:[0,0],
-      stock:[new Array(4).fill(0), new Array(4).fill(0)],
-      wcd:[[0,0,0,0], [0,0,0,0]],           // 武器ごとの出撃クールタイム(残り秒)
-      bar:[0.5, 0.5],
-      flags:[{atk:new Set(), def:new Set()}, {atk:new Set(), def:new Set()}],
-      cd:[0.6, 0.6],
-      stat:[{bought:0, spent:0, launched:0, captured:0, lost:0, maxTiles:1}, {bought:0, spent:0, launched:0, captured:0, lost:0, maxTiles:1}]
+      pts:new Array(MAXP).fill(0), combo:new Array(MAXP).fill(0),
+      stock:Array.from({length:MAXP}, () => new Array(4).fill(0)),
+      wcd:Array.from({length:MAXP}, () => [0,0,0,0]),           // 武器ごとの出撃クールタイム(残り秒)
+      bar:new Array(MAXP).fill(0.5),
+      flags:Array.from({length:MAXP}, () => ({atk:new Set(), def:new Set()})),
+      cd:new Array(MAXP).fill(0.6),
+      stat:Array.from({length:MAXP}, () => ({bought:0, spent:0, launched:0, captured:0, lost:0, maxTiles:1}))
     };
-    for(const p of [0,1]){ const h = map.hq[p]; S.own[h] = p; S.def[h] = BAL.def.hq; S.ratio[h] = 0.4; }
+    const hqs = assignHqs(map, active);
+    active.forEach((p, k) => { const h = hqs[k]; S.hqOf[p] = h; S.elim[p] = false; S.own[h] = p; S.def[h] = BAL.def.hq; S.ratio[h] = 0.4; });
     return S;
+  }
+  /* 本陣が落ちた/退出したプレイヤーの脱落処理。残り1人になったら勝者決定 */
+  function eliminate(S, p, reason){
+    if(!S.active.includes(p) || S.elim[p] || S.winner !== -2) return;
+    S.elim[p] = true; S.elimOrder.push(p);
+    const hq = S.hqOf[p];
+    for(let i = 0; i < S.own.length; i++) if(S.own[i] === p){ S.own[i] = -1; S.def[i] = 0; S.ratio[i] = 0; }
+    S.units = S.units.filter(u => u.ow !== p);
+    S.flags[p].atk.clear(); S.flags[p].def.clear();
+    if(hq >= 0) ev(S, 'lost', hq, p, -1);
+    const alive = S.active.filter(q => !S.elim[q]);
+    if(alive.length === 1){ S.winner = alive[0]; S.reason = reason || 'hq'; S.phase = 'end'; }
+    else if(alive.length === 0){ S.winner = -1; S.reason = 'draw'; S.phase = 'end'; }
   }
   const defMax = (S, i) => { const t = S.map.tiles[i]; return t.hq >= 0 ? BAL.def.hqMax : t.key ? BAL.def.keyMax : BAL.def.tileMax; };
   function ownedKeys(S, p){ let n = 0; for(const k of S.map.keys) if(S.own[k] === p) n++; return n; }
@@ -1759,7 +1809,7 @@ const Sim = (function(){
   }
 
   function buy(S, p, k){
-    if(S.winner !== -2 || !(k >= 0 && k < 4)) return false;
+    if(S.winner !== -2 || S.elim[p] || !(k >= 0 && k < 4)) return false;
     const pr = price(k);
     if(S.pts[p] < pr || stockTotal(S, p) >= stockCap(S, p)) return false;
     S.pts[p] -= pr; S.stock[p][k]++; S.stat[p].bought++; S.stat[p].spent += pr;
@@ -1775,7 +1825,7 @@ const Sim = (function(){
     while(set.size > FLAG_MAX) set.delete(set.values().next().value);      // Setは追加順なので、先頭が最も古い
   }
   function pruneFlags(S){
-    for(const p of [0,1]){
+    for(const p of S.active){
       const f = S.flags[p];
       for(const i of Array.from(f.def)) if(S.own[i] !== p) f.def.delete(i);
       for(const i of Array.from(f.atk)) if(S.own[i] === p) f.atk.delete(i);
@@ -1789,7 +1839,7 @@ const Sim = (function(){
     S.own[i] = -1; S.def[i] = 0; S.ratio[i] = 0;
     if(prev >= 0) S.stat[prev].lost++;
     ev(S, 'lost', i, prev, attacker);
-    if(!S.simpleJudge && S.map.tiles[i].hq >= 0 && S.winner === -2){ S.winner = S.map.tiles[i].hq === 0 ? 1 : 0; S.reason = 'hq'; }
+    if(!S.simpleJudge && S.map.tiles[i].hq >= 0 && S.winner === -2) eliminate(S, S.map.tiles[i].hq, 'hq');
   }
   function takeTile(S, i, p, defv, ratio){
     const prev = S.own[i];
@@ -2029,17 +2079,22 @@ const Sim = (function(){
     for(let i=0;i<tiles.length && S.winner === -2;i++){
       if(dmg[i] > 0 && S.own[i] >= 0){
         S.def[i] -= dmg[i] * dt;
-        if(S.def[i] <= 0) loseTile(S, i, 1 - S.own[i]);
+        if(S.def[i] <= 0){
+          let atk = -1, bd = -1;
+          for(const j of tiles[i].nb){ const oj = S.own[j]; if(oj >= 0 && oj !== S.own[i] && S.def[j] > bd){ bd = S.def[j]; atk = oj; } }
+          loseTile(S, i, atk);
+        }
       }
     }
     /* 自動出撃 */
-    for(const p of [0,1]){
+    for(const p of S.active){
+      if(S.elim[p]) continue;
       for(let k = 0; k < 4; k++) if(S.wcd[p][k] > 0) S.wcd[p][k] = Math.max(0, S.wcd[p][k] - dt);
       S.cd[p] -= dt;
       if(S.cd[p] <= 0 && S.winner === -2){ S.cd[p] = BAL.dispatchSec * (0.85 + S.rng()*0.3); dispatch(S, p); }
     }
     pruneFlags(S);
-    for(const p of [0,1]){ const n = tileCount(S, p); if(n > S.stat[p].maxTiles) S.stat[p].maxTiles = n; }
+    for(const p of S.active){ const n = tileCount(S, p); if(n > S.stat[p].maxTiles) S.stat[p].maxTiles = n; }
     /* 試合時間 */
     if(S.winner === -2){
       if(S.phase === 'main' && S.t >= S.matchSec) S.phase = 'ot';
@@ -2052,20 +2107,22 @@ const Sim = (function(){
     return s;
   }
   function judge(S){
-    const a = scoreOf(S, 0), b = scoreOf(S, 1);
     S.phase = 'end';
-    if(a !== b){ S.winner = a > b ? 0 : 1; S.reason = 'tiles'; return; }
-    let da = 0, db = 0;
-    for(let i=0;i<S.own.length;i++){ if(S.own[i] === 0) da += S.def[i]; else if(S.own[i] === 1) db += S.def[i]; }
-    if(Math.abs(da - db) > 0.5){ S.winner = da > db ? 0 : 1; S.reason = 'def'; } else { S.winner = -1; S.reason = 'draw'; }
+    const alive = S.active.filter(p => !S.elim[p]);
+    const ds = p => { let s = 0; for(let i=0;i<S.own.length;i++) if(S.own[i] === p) s += S.def[i]; return s; };
+    const sorted = alive.slice().sort((a, b) => (scoreOf(S, b) - scoreOf(S, a)) || (ds(b) - ds(a)));
+    if(sorted.length <= 1){ S.winner = sorted.length ? sorted[0] : -1; S.reason = sorted.length ? 'tiles' : 'draw'; return; }
+    const t0 = sorted[0], t1 = sorted[1];
+    if(scoreOf(S, t0) !== scoreOf(S, t1)){ S.winner = t0; S.reason = 'tiles'; return; }
+    if(Math.abs(ds(t0) - ds(t1)) > 0.5){ S.winner = t0; S.reason = 'def'; } else { S.winner = -1; S.reason = 'draw'; }
   }
 
   /* ============================ 通信用スナップショット ============================ */
   function pack(S, seq){
     const n = S.own.length, own = new Array(n), def = new Array(n);
     for(let i=0;i<n;i++){ own[i] = S.own[i]; def[i] = Math.round(S.def[i] * 10); }
-    const pl = [0,1].map(p => [Math.round(S.pts[p]), S.combo[p], S.stock[p].slice(), Math.round(S.bar[p]*100), Array.from(S.flags[p].atk), Array.from(S.flags[p].def), stockCap(S, p), S.wcd[p].map(v => Math.round(v * 10))]);
-    return {k:seq, tm:Math.round(S.t*10)/10, ph:S.phase, own, def, pl,
+    const pl = [0,1,2,3].map(p => [Math.round(S.pts[p]), S.combo[p], S.stock[p].slice(), Math.round(S.bar[p]*100), Array.from(S.flags[p].atk), Array.from(S.flags[p].def), stockCap(S, p), S.wcd[p].map(v => Math.round(v * 10))]);
+    return {k:seq, tm:Math.round(S.t*10)/10, ph:S.phase, own, def, pl, el:S.elim.map(v => v ? 1 : 0),
             u:S.units.map(u => [u.id, u.wi, u.ow, Math.round(u.x*100), Math.round(u.y*100), u.target, u.mode === 'def' ? 1 : 0]),
             ev:S.events.splice(0), w:S.winner, rs:S.reason};
   }
@@ -2074,8 +2131,8 @@ const Sim = (function(){
     const c = BAL.score;
     return Math.round(c.base * (hard ? c.hardMul : 1) * Math.min(c.comboMax, 1 + c.comboStep * (comboAfter - 1)) * (trail ? c.trailMul : 1));
   }
-  const trailing = (S, p) => scoreOf(S, p) < scoreOf(S, 1 - p) * BAL.score.trailRatio;
-  const api = {FLAG_MAX, BAL, calcPoints, trailing, mulberry, makeMap, hexDist, create, step, buy, setBar, toggleFlag, pack, judge, scoreOf, tileCount,
+  const trailing = (S, p) => { let m = 0; for(const q of S.active) if(q !== p) m = Math.max(m, scoreOf(S, q)); return m > 0 && scoreOf(S, p) < m * BAL.score.trailRatio; };
+  const api = {FLAG_MAX, BAL, MAXP, calcPoints, trailing, mulberry, makeMap, assignHqs, hexDist, create, step, buy, setBar, toggleFlag, pack, judge, scoreOf, tileCount, eliminate,
                stockCap, stockTotal, ownedKeys, price, atkVal, defVal, holdVal, reach, defMax, dispatch};
   if(typeof module !== 'undefined' && module.exports) module.exports = api;
   return api;
@@ -2086,7 +2143,8 @@ const Sim = (function(){
    戦場の描画(Canvas)。自分の本陣が常に画面の下に来るよう、ゲスト側は180度回転して描く。
    描画だけを担当し、ゲーム状態は View(V) として受け取る。
    ===================================================================== */
-const TEAM_COLORS = {red:'#c9403a', blue:'#2d6bd1'};
+const TEAM_COLORS = {red:'#c9403a', blue:'#2d6bd1', green:'#2e9e4f', purple:'#7d4fc9'};
+const COLOR_KEYS = ['red', 'blue', 'green', 'purple'];
 const UNIT_ACCENT = '#f0c330';                              // 武器の差し色(質の違いはないので共通)
 const CASTLE_NAMES = ['白鷺の天守', '黒漆の天守', '紫禁の城門楼', '五重の塔楼'];
 
@@ -2315,8 +2373,9 @@ const Draw = (function(){
       ctx.save(); ctx.setLineDash([5, 3]); ctx.lineDashOffset = dashOff; ctx.strokeStyle = '#ff3b30'; ctx.lineWidth = 2.6; ctx.stroke(P.edge); ctx.restore();
     }
     /* 本陣の城 */
-    for(let p = 0; p < 2; p++){
-      const h = tiles[map.hq[p]], [cx, cy] = pos(h.x, h.y);
+    for(const h of tiles){
+      if(h.hq < 0) continue;
+      const p = h.hq, [cx, cy] = pos(h.x, h.y);
       const frac = Math.max(0, V.def[h.idx]) / hqMaxD, stage = frac > 0.66 ? 0 : frac > 0.33 ? 1 : 2;
       const shake = V.hqHit && V.hqHit[p] && now - V.hqHit[p] < 450;
       drawCastle(V.castles[p], cx, cy + s * 0.52, w * 1.25, colors[p], stage, now, shake);
@@ -2387,8 +2446,8 @@ const Draw = (function(){
 const G = {
   role:null, me:0, roomId:'', code:'', phase:'home',
   profile:{name:'', flag:'jp', castle:0, changedAt:0},
-  players:[null, null],           // {name, flag, castle, color, online}
-  rules:null, S:null, banned:new Set(), snaps:[], chat:[], unread:0, rematch:{me:false, opp:false}, readyBy:[false, false], hostGone:false,
+  players:[null, null, null, null],           // {name, flag, castle, color, online}
+  rules:null, S:null, banned:new Set(), snaps:[], chat:[], unread:0, rematchBy:[false, false, false, false], readyBy:[false, false, false, false], hostGone:false,
   result:null, paused:false, hostName:''
 };
 function defaultRules(){
@@ -2589,7 +2648,7 @@ const BCTransport = {
 
 /* ============================ ルーム ============================ */
 const Net = {
-  gen:0, T:null, hostH:null, conn:null, session:null, reconnecting:false, reconTimer:null, graceTimer:null, hbT:null, rxAt:0,
+  gen:0, T:null, hostH:null, conn:null, conns:new Map(), session:null, reconnecting:false, reconTimer:null, graceTimers:{}, hbT:null, rxAt:0,
   init(){
     const q = new URLSearchParams(location.search);
     if(q.get('net') === 'bc' && typeof BroadcastChannel !== 'undefined') Net.T = BCTransport;
@@ -2597,13 +2656,18 @@ const Net = {
     else Net.T = null;
   },
   available(){ if(!Net.T) Net.init(); return !!Net.T; },
-  sendGuest(m){ if(G.role === 'host' && Net.conn && Net.conn.open) Net.conn.send(m); },
+  sendGuest(m){ if(G.role !== 'host') return; for(const c of Net.conns.values()) if(c.open) c.send(m); },
+  sendTo(slot, m){ const c = Net.conns.get(slot); if(c && c.open) c.send(m); },
+  sendGuestExcept(except, m){ if(G.role !== 'host') return; for(const [s, c] of Net.conns) if(s !== except && c.open) c.send(m); },
+  slotOf(conn){ for(const [s, c] of Net.conns) if(c === conn) return s; return -1; },
+  anyConnOpen(){ for(const c of Net.conns.values()) if(c.open) return true; return false; },
   sendHost(m){ if(G.role === 'guest' && Net.conn && Net.conn.open) Net.conn.send(m); },
   idOf: code => CONFIG.PEER_PREFIX + code,
   randomCode(){ const a = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; let s = ''; for(let i = 0; i < 5; i++) s += a[Math.floor(Math.random() * a.length)]; return s; },
   cleanup(){
     Net.gen++; Net.stopHB(); G.local = false;
-    clearTimeout(Net.reconTimer); clearTimeout(Net.graceTimer); Net.reconnecting = false;
+    clearTimeout(Net.reconTimer); for(const k in Net.graceTimers) clearTimeout(Net.graceTimers[k]); Net.graceTimers = {}; Net.reconnecting = false;
+    for(const c of Net.conns.values()){ try{ c.onclose = null; c.close(); }catch(e){} } Net.conns.clear();
     if(Net.conn){ try{ Net.conn.onclose = null; Net.conn.close(); }catch(e){} Net.conn = null; }
     if(Net.hostH){ Net.hostH.close(); Net.hostH = null; }
     if(Net.session){ Net.session.close(); Net.session = null; }
@@ -2615,7 +2679,7 @@ const Net = {
     Net.hostH = h; h.onconn = Net.hostOnConn;
     G.role = 'host'; G.me = 0; G.code = code; G.phase = 'lobby'; G.rules = defaultRules(); G.banned = new Set(); G.chat = []; G.unread = 0;
     setBook(G.rules.book || 'teppeki').catch(() => {});
-    G.players = [{name:G.profile.name, flag:G.profile.flag, castle:G.profile.castle, color:null, online:true}, null];
+    G.players = [{name:G.profile.name, flag:G.profile.flag, castle:G.profile.castle, color:null, online:true}, null, null, null];
     G.template = !!template; Net.startHB();
     return true;
   },
@@ -2626,11 +2690,11 @@ const Net = {
     let conn;
     try{ conn = await Net.session.connect(Net.idOf(code), 15000); }
     catch(e){ if(e.message !== 'timeout' && e.message !== 'error') throw e; conn = await Net.session.connect(Net.idOf(code), 15000); }     // 回線によっては時間がかかるので1回だけやり直す
-    Net.conn = conn; G.role = 'guest'; G.me = 1; G.code = code;
+    Net.conn = conn; G.role = 'guest'; G.code = code;
     return new Promise((resolve, reject) => {
       let settled = false;
       conn.onmsg = m => {
-        if(m.t === 'joined'){ if(!settled){ settled = true; G.profile.assigned = m.name; Net.rxAt = Date.now(); Net.startHB(); resolve(m); } Net.guestOnMsg(m); }
+        if(m.t === 'joined'){ if(!settled){ settled = true; if(Number.isInteger(m.you)) G.me = m.you; G.profile.assigned = m.name; Net.rxAt = Date.now(); Net.startHB(); resolve(m); } Net.guestOnMsg(m); }
         else if(m.t === 'deny'){ if(!settled){ settled = true; reject(new Error(m.reason || 'deny')); } }
         else{ Net.rxAt = Date.now(); Net.guestOnMsg(m); }
       };
@@ -2649,7 +2713,7 @@ const Net = {
       for(let i = 0; i < 8; i++){
         try{
           await Net.createRoom(code, tpl);
-          G.rules = keepRules; G.chat = keepChat; G.unread = 0; G.hostGone = false; G.rematch = {me:false, opp:false}; G.readyBy = [false, false];
+          G.rules = keepRules; G.chat = keepChat; G.unread = 0; G.hostGone = false; G.rematchBy = [false, false, false, false]; G.readyBy = [false, false, false, false];
           setBook(G.rules.book || 'teppeki').catch(() => {});
           UI.showWait(false);
           Game.toLobby();
@@ -2702,20 +2766,23 @@ const Net = {
     G.role = 'host'; G.me = 0; G.code = 'CPU'; G.local = true; G.template = false; G.phase = 'lobby';
     G.rules = defaultRules(); G.banned = new Set(); G.chat = []; G.unread = 0;
     setBook(G.rules.book || 'teppeki').catch(() => {});
-    G.players = [{name:G.profile.name, flag:G.profile.flag, castle:G.profile.castle, color:null, online:true}, Net.makeCpu()];
+    G.players = [{name:G.profile.name, flag:G.profile.flag, castle:G.profile.castle, color:null, online:true}, Net.makeCpu(), null, null];
     return true;
   },
   makeCpu(){ return {name:'CPU', flag:'cpu', castle:Math.floor(Math.random() * 4), color:null, online:true, cpu:true}; },
   addCpu(){
-    if(G.role !== 'host' || G.phase !== 'lobby' || G.players[1]) return;
-    G.players[1] = Net.makeCpu();
-    if(G.players[0].color) G.players[1].color = G.players[0].color === 'red' ? 'blue' : 'red';
+    if(G.role !== 'host' || G.phase !== 'lobby') return;
+    const slot = G.players.findIndex(p => !p);
+    if(slot < 0) return;
+    G.players[slot] = Net.makeCpu();
+    const used = new Set(G.players.filter(p => p && p.color).map(p => p.color));
+    G.players[slot].color = COLOR_KEYS.find(c => !used.has(c)) || null;
     Net.sysChat('CPUが参加しました');
     Net.broadcastLobby(); UI.onLobbyChanged();
   },
-  removeCpu(){
-    if(G.role !== 'host' || G.phase !== 'lobby' || G.local || !(G.players[1] && G.players[1].cpu)) return;
-    G.players[1] = null; G.readyBy = [false, false]; Net.sysChat('CPUが退出しました');
+  removeCpu(slot){
+    if(G.role !== 'host' || G.phase !== 'lobby' || G.local || !(G.players[slot] && G.players[slot].cpu)) return;
+    G.players[slot] = null; G.readyBy = [false, false, false, false]; Net.sysChat('CPUが退出しました');
     Net.broadcastLobby(); UI.onLobbyChanged();
   },
 
@@ -2723,55 +2790,62 @@ const Net = {
   uniqueName(name){
     let n = name || 'ゲスト';
     const lower = x => x.toLowerCase();
-    while(lower(n) === lower(G.players[0].name)) n += '2世';
+    while(G.players.some(p => p && lower(n) === lower(p.name))) n += '2世';
     return n;
   },
   hostOnConn(conn){
     conn.onmsg = m => {
-      if(m.t === 'probe'){ conn.send({t:'probe-r', host:G.players[0].name, n:G.players[1] && !G.players[1].cpu ? 2 : 1, ph:G.phase}); setTimeout(() => conn.close(), 300); return; }
+      if(m.t === 'probe'){ conn.send({t:'probe-r', host:G.players[0].name, n:G.players.filter(p => p).length, ph:G.phase}); setTimeout(() => conn.close(), 300); return; }
       if(m.t === 'join'){ Net.hostHandleJoin(conn, m); return; }
-      if(conn === Net.conn){ Net.rxAt = Date.now(); Net.hostOnMsg(m); }
+      const slot = Net.slotOf(conn);
+      if(slot >= 0){ conn.rxAt = Date.now(); Net.hostOnMsg(m, slot); }
     };
   },
   hostHandleJoin(conn, m){
     const deny = reason => { conn.send({t:'deny', reason}); setTimeout(() => conn.close(), 300); };
     const name = String(m.name || 'ゲスト').slice(0, 12);
     if(G.banned.has(name.toLowerCase())) return deny('banned');
-    const slot = G.players[1];
-    if(slot && G.phase === 'game' && (m.re || !slot.online) && (slot.name === name || (!m.re && slot.name === Net.uniqueName(name)))){          // 再接続(ユーザー名で席を識別。ページを開き直して同じ名前で入室してもOK)
-      clearTimeout(Net.graceTimer);
-      if(Net.conn && Net.conn !== conn){ Net.conn.onclose = null; try{ Net.conn.close(); }catch(e){} }
-      Net.conn = conn; slot.online = true; Net.rxAt = Date.now();
+    /* 再接続: 同じ名前の席があれば、その席に戻す(ユーザー名で席を識別。ページを開き直して同じ名前で入室してもOK) */
+    const reSlot = G.players.findIndex(p => p && !p.cpu && (p.name === name || p.name === Net.uniqueName(name)));
+    if(reSlot > 0 && (m.re || !G.players[reSlot].online || G.phase !== 'lobby')){
+      const slot = G.players[reSlot];
+      clearTimeout(Net.graceTimers[reSlot]);
+      const old = Net.conns.get(reSlot);
+      if(old && old !== conn){ old.onclose = null; try{ old.close(); }catch(e){} }
+      Net.conns.set(reSlot, conn); slot.online = true; conn.rxAt = Date.now();
       conn.onclose = () => Net.hostOnGuestClose(conn);
-      conn.send({t:'joined', you:1, name:slot.name, state:Net.lobbyState(), re:1});
+      conn.send({t:'joined', you:reSlot, name:slot.name, state:Net.lobbyState(), re:1});
       Net.sysChat(slot.name + ' が再接続しました');
-      Net.broadcastLobby();
-      if(G.phase === 'game') Game.resumeAfterReconnect();
+      Net.broadcastLobby(); UI.onLobbyChanged();
+      if(G.phase === 'game') Game.resumeAfterReconnect(reSlot);
       return;
     }
-    if(slot && slot.cpu && G.phase === 'lobby'){ G.players[1] = null; Net.sysChat('CPUは席を譲りました'); }
-    else if(slot) return deny(G.phase === 'lobby' ? 'full' : 'busy');
+    if(reSlot > 0) return deny(G.phase === 'lobby' ? 'full' : 'busy');
     if(G.phase !== 'lobby') return deny('busy');
-    if(Net.conn){ try{ Net.conn.onclose = null; Net.conn.close(); }catch(e){} }
-    Net.conn = conn; Net.rxAt = Date.now(); Net.rtt = 0;
+    /* 空きがなければ、CPUの席を人間に譲る */
+    let slot = G.players.findIndex(p => !p);
+    if(slot < 0){ const cs = G.players.findIndex(p => p && p.cpu); if(cs > 0){ G.players[cs] = null; Net.sysChat('CPUは席を譲りました'); slot = cs; } }
+    if(slot < 0) return deny('full');
+    Net.conns.set(slot, conn); conn.rxAt = Date.now(); Net.rtt = 0;
     const unique = Net.uniqueName(name);
-    G.players[1] = {name:unique, flag:String(m.flag || 'jp').slice(0, 4), castle:clamp(Number(m.castle) | 0, 0, 3), color:null, online:true};
+    G.players[slot] = {name:unique, flag:String(m.flag || 'jp').slice(0, 4), castle:clamp(Number(m.castle) | 0, 0, 3), color:null, online:true};
     conn.onclose = () => Net.hostOnGuestClose(conn);
-    conn.send({t:'joined', you:1, name:unique, state:Net.lobbyState()});
+    conn.send({t:'joined', you:slot, name:unique, state:Net.lobbyState()});
     Net.sysChat(unique + ' が入室しました');
     Net.broadcastLobby(); UI.onLobbyChanged(); Snd.play('join'); vib([30]);
   },
   hostOnGuestClose(conn){
-    if(conn !== Net.conn) return;
-    const slot = G.players[1]; if(!slot) return;
-    if(G.phase === 'game' && !GM.finished){
-      slot.online = false; Game.pauseForDisconnect();
+    const si = Net.slotOf(conn); if(si < 0) return;
+    Net.conns.delete(si);
+    const slot = G.players[si]; if(!slot) return;
+    if(G.phase === 'game' && !GM.finished && !(G.S && G.S.elim[si])){
+      slot.online = false; Game.pauseForDisconnect(si);
       Net.sysChat(slot.name + ' の接続が切れました');
-      clearTimeout(Net.graceTimer);
-      Net.graceTimer = setTimeout(() => { if(G.phase === 'game' && G.players[1] && !G.players[1].online) Game.forfeit(1); }, CONFIG.RECONNECT_SEC * 1000);
+      clearTimeout(Net.graceTimers[si]);
+      Net.graceTimers[si] = setTimeout(() => { if(G.phase === 'game' && G.players[si] && !G.players[si].online) Game.forfeit(si); }, CONFIG.RECONNECT_SEC * 1000);
     }else{
       Net.sysChat(slot.name + ' が退出しました');
-      G.players[1] = null; Net.conn = null; G.rules = G.rules;
+      G.players[si] = null;
       Net.broadcastLobby(); UI.onLobbyChanged();
     }
   },
@@ -2780,67 +2854,74 @@ const Net = {
   gotPong(ts){ const d = Date.now() - Number(ts); if(!(d >= 0 && d < 20000)) return; Net.rtt = Net.rtt ? Math.round(Net.rtt * 0.6 + d * 0.4) : d; UI.showPing(); },
   stopHB(){ clearInterval(Net.hbT); Net.hbT = null; },
   hbTick(){
-    const now = Date.now(), c = Net.conn;
+    const now = Date.now();
     UI.showPing();
+    const limit = (G.phase === 'game' ? CONFIG.HB_GAME_SEC : CONFIG.HB_IDLE_SEC) * 1000;
+    if(G.role === 'host'){
+      for(const [si, c] of Array.from(Net.conns)){
+        if(!c.open) continue;
+        try{ c.send({t:'hb', ts:now}); }catch(e){}
+        const slot = G.players[si];
+        if(slot && slot.online && now - (c.rxAt || 0) > limit){ try{ c.onclose = null; c.close(); }catch(e){} Net.hostOnGuestClose(c); }
+      }
+      return;
+    }
+    const c = Net.conn;
     if(!c || !c.open) return;
     try{ c.send({t:'hb', ts:now}); }catch(e){}
-    const limit = (G.phase === 'game' ? CONFIG.HB_GAME_SEC : CONFIG.HB_IDLE_SEC) * 1000;
     if(now - Net.rxAt <= limit) return;
-    if(G.role === 'host'){
-      const slot = G.players[1]; if(!slot || !slot.online) return;
-      try{ c.onclose = null; c.close(); }catch(e){}
-      Net.hostOnGuestClose(c);
-    }else if(G.role === 'guest' && G.phase !== 'home' && !Net.reconnecting){
+    if(G.role === 'guest' && G.phase !== 'home' && !Net.reconnecting){
       try{ c.onclose = null; c.close(); }catch(e){}
       Net.guestOnClose();
     }
   },
-  hostOnMsg(m){
-    if(m.t === 'hb'){ Net.sendGuest({t:'hb-r', ts:m.ts}); return; }
+  hostOnMsg(m, si){
+    if(m.t === 'hb'){ Net.sendTo(si, {t:'hb-r', ts:m.ts}); return; }
     if(m.t === 'hb-r'){ Net.gotPong(m.ts); return; }
-    const slot = G.players[1]; if(!slot) return;
+    const slot = G.players[si]; if(!slot) return;
     switch(m.t){
       case 'profile':
         slot.flag = String(m.flag || slot.flag).slice(0, 4); slot.castle = clamp(Number(m.castle) | 0, 0, 3);
         Net.broadcastLobby(); UI.onLobbyChanged(); break;
-      case 'rule': if(G.phase === 'lobby') Net.applyRule(1, m.key, m.val); break;
-      case 'color': if(G.phase === 'lobby') Net.applyColor(1, m.c); break;
-      case 'chat': if(G.phase !== 'game') Net.relayChat(1, m.text); break;
-      case 'rematch': UI.onRematchMsg(m); break;
-      case 'readyStart': UI.onReadyMsg(m); break;
-      case 'leave': Net.hostOnGuestLeave(); break;
-      case 'ans': if(G.phase === 'game') qeAnswer(1, m.n, m.i, m.ms); break;
-      case 'buy': if(G.phase === 'game' && G.S) { if(Sim.buy(G.S, 1, m.k)) Game.onBought(1); } break;
-      case 'bar': if(G.phase === 'game' && G.S) Sim.setBar(G.S, 1, Number(m.v) / 100); break;
-      case 'flag': if(G.phase === 'game' && G.S) Sim.toggleFlag(G.S, 1, m.i); break;
-      case 'pin': UI.pin(1, m.p, true); break;
+      case 'rule': if(G.phase === 'lobby') Net.applyRule(si, m.key, m.val); break;
+      case 'color': if(G.phase === 'lobby') Net.applyColor(si, m.c); break;
+      case 'chat': if(G.phase !== 'game') Net.relayChat(si, m.text); break;
+      case 'rematch': UI.onRematchMsg(m, si); break;
+      case 'readyStart': UI.onReadyMsg(m, si); break;
+      case 'leave': Net.hostOnGuestLeave(si); break;
+      case 'ans': if(G.phase === 'game') qeAnswer(si, m.n, m.i, m.ms); break;
+      case 'buy': if(G.phase === 'game' && G.S) { if(Sim.buy(G.S, si, m.k)) Game.onBought(si); } break;
+      case 'bar': if(G.phase === 'game' && G.S) Sim.setBar(G.S, si, Number(m.v) / 100); break;
+      case 'flag': if(G.phase === 'game' && G.S) Sim.toggleFlag(G.S, si, m.i); break;
+      case 'pin': UI.pin(si, m.p, true); Net.sendGuestExcept(si, {t:'pin', from:si, p:m.p}); break;
       case 'again': break;
     }
   },
-  hostOnGuestLeave(){
-    const slot = G.players[1]; if(!slot) return;
+  hostOnGuestLeave(si){
+    const slot = G.players[si]; if(!slot) return;
     const nm = slot.name;
-    if(G.phase === 'game'){ Game.forfeit(1); return; }
-    if(Net.conn){ Net.conn.onclose = null; Net.conn.close(); Net.conn = null; }
-    G.readyBy = [false, false]; G.players[1] = null; Net.sysChat(nm + ' が退出しました'); Net.broadcastLobby(); UI.onLobbyChanged();
+    if(G.phase === 'game'){ Game.forfeit(si); return; }
+    const c = Net.conns.get(si); Net.conns.delete(si);
+    if(c){ c.onclose = null; c.close(); }
+    G.readyBy = [false, false, false, false]; G.players[si] = null; Net.sysChat(nm + ' が退出しました'); Net.broadcastLobby(); UI.onLobbyChanged();
   },
-  kick(){
-    const slot = G.players[1]; if(!slot || G.phase !== 'lobby') return;
+  kick(si){
+    const slot = G.players[si]; if(!slot || G.phase !== 'lobby') return;
     G.banned.add(slot.name.toLowerCase());
-    Net.sendGuest({t:'kick'});
-    const c = Net.conn; Net.conn = null; if(c){ c.onclose = null; setTimeout(() => c.close(), 200); }
-    Net.sysChat(slot.name + ' を追放しました'); G.players[1] = null; G.readyBy = [false, false];
+    Net.sendTo(si, {t:'kick'});
+    const c = Net.conns.get(si); Net.conns.delete(si); if(c){ c.onclose = null; setTimeout(() => c.close(), 200); }
+    Net.sysChat(slot.name + ' を追放しました'); G.players[si] = null; G.readyBy = [false, false, false, false];
     Net.broadcastLobby(); UI.onLobbyChanged();
   },
   lobbyState(){
-    return {players:G.players.map(p => p && {name:p.name, flag:p.flag, castle:p.castle, color:p.color, online:p.online}), rules:G.rules, phase:G.phase, code:G.code, readyBy:(G.readyBy || [false, false]).slice()};
+    return {players:G.players.map(p => p && {name:p.name, flag:p.flag, castle:p.castle, color:p.color, online:p.online}), rules:G.rules, phase:G.phase, code:G.code, readyBy:(G.readyBy || [false, false, false, false]).slice()};
   },
   broadcastLobby(){ Net.sendGuest({t:'lobby', state:Net.lobbyState()}); },
   applyRule(by, key, val){
     if(!(key in RULE_LABELS) || !validRule(key, val)) return;
     const old = G.rules[key];
     if(JSON.stringify(old) === JSON.stringify(val)) return;
-    G.readyBy = [false, false];
+    G.readyBy = [false, false, false, false];
     if(key === 'book'){
       G.rules.book = val;
       G.rules.sections = BOOKS[val].starts.map((_, i) => i);
@@ -2856,10 +2937,9 @@ const Net = {
     Net.broadcastLobby(); UI.onLobbyChanged();
   },
   applyColor(by, c){
-    if(c !== 'red' && c !== 'blue' && c !== null) return;
-    const other = G.players[1 - by];
-    if(c && other && other.color === c) return;
-    G.players[by].color = c; G.readyBy = [false, false]; Net.broadcastLobby(); UI.onLobbyChanged();
+    if(c !== null && !COLOR_KEYS.includes(c)) return;
+    if(c && G.players.some((p, i) => i !== by && p && p.color === c)) return;
+    G.players[by].color = c; G.readyBy = [false, false, false, false]; Net.broadcastLobby(); UI.onLobbyChanged();
   },
   /* ---- 変更の入口(ホストは直接適用、ゲストはホストへ依頼) ---- */
   changeRule(key, val){ if(G.role === 'host') Net.applyRule(0, key, val); else Net.sendHost({t:'rule', key, val}); },
@@ -2888,7 +2968,7 @@ const Net = {
       case 'joined': Net.applyLobby(m.state); G.phase = m.state.phase; UI.afterJoined(!!m.re); break;
       case 'lobby': Net.applyLobby(m.state); break;
       case 'chat': UI.addChat(m); break;
-      case 'rematch': UI.onRematchMsg(m); break;
+      case 'rematch': UI.onRematchMsg(m, 0); break;
       case 'kick': UI.onKicked(); break;
       case 'start': Game.beginGuest(m); break;
       case 'q': case 'open': case 'lock': case 'res': QV.on(m); break;
@@ -2931,8 +3011,8 @@ const Net = {
     if(G.role === 'guest') Net.sendHost({t:'leave'});
     else if(G.role === 'host') Net.sendGuest({t:'hostleft'});
     if(Net.conn) Net.conn.onclose = null;
-    clearTimeout(Net.reconTimer); clearTimeout(Net.graceTimer); Net.reconnecting = false;
-    G.role = null; G.phase = 'home'; G.players = [null, null]; G.S = null; G.snaps = []; G.chat = [];
+    clearTimeout(Net.reconTimer); for(const k in Net.graceTimers) clearTimeout(Net.graceTimers[k]); Net.graceTimers = {}; Net.reconnecting = false;
+    G.role = null; G.phase = 'home'; G.players = [null, null, null, null]; G.S = null; G.snaps = []; G.chat = [];
     const g = ++Net.gen;
     setTimeout(() => { if(Net.gen === g) Net.cleanup(); }, 350);
   }
@@ -2944,7 +3024,7 @@ const Net = {
    イベント: q(出題) / open(選択肢オープン) / lock(誤答でロック) / res(決着)
    ===================================================================== */
 const QE = {gen:0, timers:[], phase:'idle', cur:null, locked:new Set(), deck:[], ptr:0, n:0, lastId:0, limit:10, paused:false,
-            stat:[{won:0, ng:0, maxCombo:0}, {won:0, ng:0, maxCombo:0}]};
+            stat:Array.from({length:4}, () => ({won:0, ng:0, maxCombo:0}))};
 
 function qeLater(ms, fn){ const g = QE.gen; QE.timers.push(setTimeout(() => { if(g === QE.gen && !QE.paused) fn(); }, ms)); }
 function qeClear(){ QE.timers.forEach(clearTimeout); QE.timers = []; }
@@ -2972,7 +3052,7 @@ function qeStart(){
   G.rules.sections.slice().sort((a, b) => a - b).forEach(i => { const sc = SECTIONS[i]; if(sc) pool = pool.concat(wordData.slice(sc.startIdx, sc.endIdx + 1)); });
   qeClear(); QE.gen++; QE.paused = false;
   QE.deck = shuffle(pool); QE.ptr = 0; QE.n = 0; QE.lastId = 0; QE.phase = 'idle';
-  QE.stat = [{won:0, ng:0, maxCombo:0}, {won:0, ng:0, maxCombo:0}];
+  QE.stat = Array.from({length:4}, () => ({won:0, ng:0, maxCombo:0}));
   qeNext();
 }
 function qeStop(){ qeClear(); QE.gen++; QE.phase = 'idle'; }
@@ -2994,11 +3074,13 @@ function qeOpen(){
 }
 function qeAnswer(p, n, idx, answerMs){
   if(QE.phase !== 'answer' || n !== QE.n || QE.locked.has(p) || !(idx >= 0 && idx < 6)) return;
+  if(G.S && G.S.elim[p]) return;
   const spent = clamp(Number.isFinite(Number(answerMs)) ? Number(answerMs) : Date.now() - QE.t0, 0, QE.limit * 1000);
   if(idx === QE.cur.correctIdx){ qeResolve({type:'win', p, ms:spent}); return; }
   QE.locked.add(p); G.S.combo[p] = 0; QE.stat[p].ng++;
   qeEmit({t:'lock', n, p, i:idx, ms:Math.round(spent)});
-  if(QE.locked.size >= 2) qeResolve({type:'wrong'});
+  const ans = G.S ? G.S.active.filter(q => !G.S.elim[q]) : [0, 1];
+  if(ans.length && ans.every(q => QE.locked.has(q))) qeResolve({type:'wrong'});
 }
 function qeResolve(res){
   if(QE.phase !== 'answer') return;
@@ -3017,11 +3099,11 @@ function qeResolve(res){
 
 /* ===================== 簡易モード用バトル成績 ===================== */
 const SimpleStats = {
-  players:[null, null],
+  players:[null, null, null, null],
   fresh(){ return {rating:30, attempts:0, correct:0, wrong:0, totalMs:0, lastDelta:0}; },
-  reset(){ this.players = [this.fresh(), this.fresh()]; this.render(); },
+  reset(){ this.players = [this.fresh(), this.fresh(), this.fresh(), this.fresh()]; this.render(); },
   record(p, correct, ms, limitSec){
-    if(p !== 0 && p !== 1) return;
+    if(!(p >= 0 && p < 4)) return;
     const s = this.players[p] || (this.players[p] = this.fresh());
     const safeLimit = Math.max(1, Number(limitSec) || 10) * 1000;
     const elapsed = clamp(Number(ms) || 0, 0, safeLimit);
@@ -3036,12 +3118,15 @@ const SimpleStats = {
   },
   render(){
     if(!$('simpleStats')) return;
-    const me = G.me === 1 ? 1 : 0, op = 1 - me;
+    const me = G.me;
+    let op = -1, bestR = -1;
+    G.players.forEach((pl, i) => { if(i !== me && pl){ const r = (this.players[i] || this.fresh()).rating; if(r > bestR){ bestR = r; op = i; } } });
+    if(op < 0) op = me === 0 ? 1 : 0;
     const fill = (idx, suffix) => {
       const p = G.players[idx] || {};
       const s = this.players[idx] || this.fresh();
       const put = (id, value) => { const el = $(id + suffix); if(el) el.textContent = String(value); };
-      put('simpleName', p.name || (idx === 0 ? 'プレイヤー1' : 'プレイヤー2'));
+      put('simpleName', p.name || ('プレイヤー' + (idx + 1)));
       put('simpleRating', s.rating.toFixed(1));
       const de = $('simpleDelta' + suffix);
       if(de){ de.textContent = s.lastDelta > 0 ? '+' + s.lastDelta.toFixed(1) : s.lastDelta < 0 ? s.lastDelta.toFixed(1) : '±0.0'; de.className = 'simple-stat-delta' + (s.lastDelta > 0 ? ' up' : s.lastDelta < 0 ? ' down' : ''); }
@@ -3056,7 +3141,7 @@ const SimpleStats = {
 };
 
 /* ===================== 両画面共通の表示(QV) ===================== */
-const QZ = {n:0, phase:'idle', q:null, t0:0, limit:10, sent:false, locked:false, history:[], answered:0, myWrong:false, listening:false, oni:false, view:0, myMs:null, oppMs:null, gapShown:false};
+const QZ = {n:0, phase:'idle', q:null, t0:0, limit:10, sent:false, locked:false, history:[], answered:0, myWrong:false, listening:false, oni:false, view:0, myMs:null, oppMs:null, msMap:{}, missBy:[], elimMe:false, gapShown:false};
 const QV = {
   reset(){
     QZ.n = 0; QZ.phase = 'idle'; QZ.q = null; QZ.sent = false; QZ.locked = false; QZ.history = []; QZ.answered = 0;
@@ -3064,6 +3149,7 @@ const QV = {
     const exp = $('exp'); exp.dataset.state = 'prev'; exp.innerHTML = '<div class="empty">直前の問題の解説がここに表示されます。</div>';
     $('choices').innerHTML = ''; $('qBox').innerHTML = ''; QV.resetBar();
     QZ.myWrong = false; QZ.listening = false; QZ.oni = false; QZ.view = 0; QV.hideExpPop();
+    QZ.msMap = {}; QZ.missBy = []; QZ.elimMe = false;
     QZ.gapShown = false; const gb = $('gapBar'); if(gb) gb.hidden = true;
   },
   on(ev){
@@ -3074,7 +3160,7 @@ const QV = {
         QZ.q = {word, dir, aField, qField, hard:!!ev.hard, choices:ev.ch.map(id => id < 0 ? {none:true, w:null} : {none:false, w:wordData[id - 1]}), ci:-1};
         QZ.listening = !!(G.rules && G.rules.listening && dir === 'en-ja');
         QZ.oni = !!(G.rules && G.rules.oni); QZ.view = 0;
-        QZ.n = ev.n; QZ.phase = 'veil'; QZ.sent = false; QZ.locked = false; QZ.limit = ev.lim; QZ.myMs = null; QZ.oppMs = null;
+        QZ.n = ev.n; QZ.phase = 'veil'; QZ.sent = false; QZ.locked = false; QZ.limit = ev.lim; QZ.myMs = null; QZ.oppMs = null; QZ.msMap = {}; QZ.missBy = [];
         QV.resetBar(); QV.renderQuestion(QZ.q);
         $('exp').dataset.state = 'prev';
         $('oppState').textContent = '';
@@ -3092,7 +3178,8 @@ const QV = {
         break;
       case 'lock':
         if(ev.n !== QZ.n) return;
-        if(ev.p === G.me) QZ.myMs = ev.ms; else QZ.oppMs = ev.ms;
+        QZ.msMap[ev.p] = ev.ms; if(!QZ.missBy.includes(ev.p)) QZ.missBy.push(ev.p);
+        if(ev.p === G.me) QZ.myMs = ev.ms; else if(QZ.oppMs == null || ev.ms < QZ.oppMs) QZ.oppMs = ev.ms;
         SimpleStats.record(ev.p, false, ev.ms, QZ.limit);
         if(ev.p === G.me){
           QZ.locked = true; QZ.myWrong = true;
@@ -3102,7 +3189,7 @@ const QV = {
           Snd.play('wrong'); vib([60]);
         }else{
           QZ.oppWrong = true;
-          $('oppState').textContent = '相手がミス';
+          $('oppState').textContent = ((G.players[ev.p] && G.players[ev.p].name) || '相手') + 'がミス';
         }
         QV.checkGap();
         break;
@@ -3110,19 +3197,19 @@ const QV = {
         if(ev.n !== QZ.n || !QZ.q) return;
         QZ.phase = 'resolved'; QV.freezeBar();
         const q = QZ.q; q.ci = ev.ci;
-        if(ev.ty === 'win' && (ev.p === 0 || ev.p === 1)) SimpleStats.record(ev.p, true, ev.ms, QZ.limit);
+        if(ev.ty === 'win' && ev.p >= 0 && ev.p < 4) SimpleStats.record(ev.p, true, ev.ms, QZ.limit);
         const isNone = ev.ci === 5;
         const box = $('choices'); box.classList.add('resolved');
         Array.from(box.children).forEach((b, i) => { b.classList.remove('locked'); if(i === ev.ci) b.classList.add('correct'); b.disabled = true; });
         let result = ev.ty === 'win' ? (ev.p === G.me ? 'me' : 'opp') : ev.ty === 'timeout' ? 'timeout' : 'wrong';
-        const entry = {n:ev.n, word:q.word, isNone, hard:q.hard, result, gained:ev.g, trail:!!ev.tr, myMiss:!!QZ.myWrong, oppMiss:!!QZ.oppWrong};
-        if(ev.ty === 'win' && (ev.p === 0 || ev.p === 1)){ if(ev.p === G.me) QZ.myMs = ev.ms; else QZ.oppMs = ev.ms; }
+        const entry = {n:ev.n, word:q.word, isNone, hard:q.hard, result, gained:ev.g, trail:!!ev.tr, myMiss:!!QZ.myWrong, oppMiss:!!QZ.oppWrong, winner:ev.ty === 'win' ? ev.p : -1, winnerName:ev.ty === 'win' ? ((G.players[ev.p] && G.players[ev.p].name) || '相手') : '', missBy:QZ.missBy.slice()};
+        if(ev.ty === 'win' && ev.p >= 0 && ev.p < 4){ QZ.msMap[ev.p] = ev.ms; if(ev.p === G.me) QZ.myMs = ev.ms; else QZ.oppMs = ev.ms; }
         QV.checkGap();
         if(result === 'opp' && QZ.oppMs != null){
-          const oSec = (QZ.oppMs / 1000).toFixed(2);
+          const oSec = (QZ.oppMs / 1000).toFixed(2), wn = entry.winnerName || '相手';
           entry.gap = QZ.myMs != null
-            ? `回答タイム あなた ${(QZ.myMs / 1000).toFixed(2)}秒 / 相手 ${oSec}秒（差 ${(Math.abs(QZ.myMs - QZ.oppMs) / 1000).toFixed(2)}秒）`
-            : `相手は ${oSec}秒で正解（あなたは未回答）`;
+            ? `回答タイム あなた ${(QZ.myMs / 1000).toFixed(2)}秒 / ${wn} ${oSec}秒（差 ${(Math.abs(QZ.myMs - QZ.oppMs) / 1000).toFixed(2)}秒）`
+            : `${wn}は ${oSec}秒で正解（あなたは未回答）`;
           /* 簡易モードのみ: 自分も押していて時間で負けた時、負け幅をチップに出す(自分が先に押した/未回答の時は出さない) */
           if(Settings.v.simple && !QZ.oni && QZ.myMs != null && QZ.myMs > QZ.oppMs)
             entry.margin = ((QZ.myMs - QZ.oppMs) / 1000).toFixed(2);
@@ -3142,11 +3229,13 @@ const QV = {
   /* 自分の回答。ホストは直接判定、ゲストはホストへ送る(見た目はすぐ反応) */
   tap(idx){
     if(QZ.phase !== 'answer' || QZ.locked || QZ.sent) return;
+    if(QZ.elimMe) return;
+    if(G.role === 'host' && G.S && G.S.elim[G.me]) return;
     QZ.sent = true;
     if(QZ.myMs == null) QZ.myMs = Math.max(0, Math.round(performance.now() - QZ.t0));
     const b = $('choices').children[idx]; if(b) b.classList.add('picked');
     const spent = Math.round(clamp(performance.now() - QZ.t0, 0, QZ.limit * 1000));
-    if(G.role === 'host') qeAnswer(0, QZ.n, idx, spent); else Net.sendHost({t:'ans', n:QZ.n, i:idx, ms:spent});
+    if(G.role === 'host') qeAnswer(G.me, QZ.n, idx, spent); else Net.sendHost({t:'ans', n:QZ.n, i:idx, ms:spent});
   },
   qSize(text, qField){
     const n = text.length;
@@ -3212,7 +3301,7 @@ const QV = {
     const t = $('expPopTitle');
     if(t){
       const m = entry.result === 'me' ? ['○ 正解！', true]
-        : entry.result === 'opp' ? ['相手が先に正解', false]
+        : entry.result === 'opp' ? [((entry.winnerName || '相手') + 'さんが先に正解'), false]
         : entry.result === 'timeout' ? ['⏱ 時間切れ', false]
         : ['✕ まちがい', false];
       t.textContent = m[0]; t.classList.toggle('ok', m[1]);
@@ -3227,9 +3316,9 @@ function expHtml(e, live){
   const w = e.word, parts = [];
   if(live) parts.push('<span class="lbl-cur">解説</span><span class="lbl-prev">前の問題</span>');
   if(e.result === 'me') parts.push(`<span class="chip ok">正解 +${e.gained}pt${e.trail ? '(追い上げ×' + Sim.BAL.score.trailMul + ')' : ''}</span>`);
-  else if(e.result === 'opp') parts.push(`<span class="chip ng">相手が先に正解${e.margin ? `（${e.margin}秒差）` : ''}</span>`);
+  else if(e.result === 'opp') parts.push(`<span class="chip ng">${esc(e.winnerName || '相手')}さんが先に正解${e.margin ? `（${e.margin}秒差）` : ''}</span>`);
   else if(e.result === 'timeout') parts.push('<span class="chip ng">時間切れ</span>');
-  else parts.push('<span class="chip ng">両者ミス</span>');
+  else parts.push('<span class="chip ng">全員ミス</span>');
   if(e.hard) parts.push(`<span class="chip hard">★ 難単語 ×${Sim.BAL.score.hardMul}</span>`);
   if(e.isNone) parts.push('<span class="chip ng">選択肢に正解なし</span>');
   let h = `<div class="head">${parts.join('')}</div>`;
@@ -3245,7 +3334,7 @@ function renderHistory(){
   const list = $('histList');
   if(!QZ.history.length){ list.innerHTML = '<div class="h-empty">まだ履歴がありません。</div>'; return; }
   list.innerHTML = QZ.history.map(e => {
-    const r = e.result === 'me' ? `<span class="r ok">○ +${e.gained}</span>` : e.result === 'opp' ? '<span class="r ng">相手</span>' : e.result === 'timeout' ? '<span class="r ng">時間切れ</span>' : '<span class="r ng">×</span>';
+    const r = e.result === 'me' ? `<span class="r ok">○ +${e.gained}</span>` : e.result === 'opp' ? `<span class="r ng">${esc(e.winnerName || '相手')}</span>` : e.result === 'timeout' ? '<span class="r ng">時間切れ</span>' : '<span class="r ng">×</span>';
     return `<div class="h-item" data-act="hist-item"><div class="h-row"><span class="no">${e.n}</span><span class="w">${e.hard ? '★ ' : ''}${esc(e.word.en)} ／ ${esc(e.word.ja)}</span>${r}</div><div class="h-detail">${expHtml(e, false)}</div></div>`;
   }).join('');
 }
@@ -3450,6 +3539,10 @@ const TIPS_HTML = `
 
 /* ---------------- 更新履歴・遊び方 ---------------- */
 const CHANGELOG = [
+  {v:'2.1', d:'2026-12-03', items:[
+    '対戦が最大4人までできるようになりました（フリー対戦）。陣地モードでは本陣が落ちたプレイヤーは脱落し、最後まで残った人が勝ちです。結果画面に順位が表示されます。',
+    'アプリ内ブラウザ（LINEやInstagramなど）で開いたとき、SafariやChromeで開くよう警告が出るようになりました。'
+  ]},
   {v:'2.1', d:'2026-12-02', items:[
     '単語帳に「単熟語EX」(第2版・2411語)を追加しました。25セクション(単語編／熟語編／テクニカルターム編)から出題でき、テクニカルターム編は★難単語です。',
     '解説が毎問表示されるようになりました（これまでは間違えた問題のときだけでした）。',
@@ -3557,61 +3650,69 @@ const HOWTO = [
    ・戦略: 2段階。ふつう=気まぐれに買って、たまに指定する / つよい=盤面を見て、買う物・比率・攻守の指定を選ぶ。
    ===================================================================== */
 const CPU = (function(){
-  let timer = null, st = null;
-  const isCpu = () => !!(G.players[1] && G.players[1].cpu);
+  let timer = null;
+  const brains = new Map();          // スロット番号 → そのCPUの思考状態
   const rnd = (a, b) => a + Math.random() * (b - a);
-  const P = 1, O = 0;
+  const cpuSlots = () => G.players.map((p, i) => (p && p.cpu) ? i : -1).filter(i => i >= 0);
+  const isCpu = () => cpuSlots().length > 0;
 
   /* ---------------- クイズ ---------------- */
   function scheduleAnswer(){
-    if(!isCpu() || !QE.cur) return;
-    const R = G.rules, pc = qePace();
-    const base = R.cpuSpeed * (pc.limit / R.limit);            // 延長戦は制限時間が縮む分、CPUも速くなる
-    const delay = Math.max(0.35, base * rnd(0.75, 1.25));
-    if(delay >= pc.limit) return;                              // 制限時間より遅い → 答えない(人間が取る/時間切れ)
-    const n = QE.n, idx = QE.cur.correctIdx;
-    qeLater(Math.round(delay * 1000), () => qeAnswer(P, n, idx, Date.now() - QE.t0));
+    if(!QE.cur) return;
+    for(const P of cpuSlots()){
+      if(G.S && G.S.elim[P]) continue;
+      const R = G.rules, pc = qePace();
+      const base = R.cpuSpeed * (pc.limit / R.limit);            // 延長戦は制限時間が縮む分、CPUも速くなる
+      const delay = Math.max(0.35, base * rnd(0.75, 1.25));
+      if(delay >= pc.limit) continue;                            // 制限時間より遅い → 答えない(人間が取る/時間切れ)
+      const n = QE.n, idx = QE.cur.correctIdx;
+      qeLater(Math.round(delay * 1000), () => qeAnswer(P, n, idx, Date.now() - QE.t0));
+    }
   }
 
   /* ---------------- 盤面の読み取り ---------------- */
-  const front = (S, i, p) => { let n = 0; for(const j of S.map.tiles[i].nb) if(S.own[j] === 1 - p) n++; return n; };
+  const front = (S, i, p) => { let n = 0; for(const j of S.map.tiles[i].nb) if(S.own[j] >= 0 && S.own[j] !== p) n++; return n; };
   const nearOwn = (S, i, p) => S.map.tiles[i].nb.some(j => S.own[j] === p);
-  const stockOf = (S, wi) => S.stock[P][wi];
   const hp = (S, i) => S.def[i] / Sim.defMax(S, i);
-
-  /* 買う(ポイントが足りて、ストックに空きがあれば) */
-  const buyW = (S, wi) => Sim.buy(S, P, wi);
-  /* ミサイルが届く(自陣から3マス以内の)敵マスがあるか */
-  function missileTargets(S){
+  /* ミサイルが届く(自陣から3マス以内)の敵マスがあるか */
+  function missileTargets(S, P){
     const R = Sim.reach(S, P); let n = 0, hq = false;
-    for(let i = 0; i < R.length; i++) if(S.own[i] === O && R[i] >= 1){ n++; if(S.map.tiles[i].hq >= 0) hq = true; }
+    for(let i = 0; i < R.length; i++) if(S.own[i] >= 0 && S.own[i] !== P && R[i] >= 1){ n++; if(S.map.tiles[i].hq >= 0) hq = true; }
     return {n, hq};
+  }
+  /* いちばん弱っている敵の本陣(なければ -1) */
+  function weakestEnemyHq(S, P){
+    let bi = -1, bd = Infinity;
+    for(const t of S.map.tiles) if(t.hq >= 0 && t.hq !== P && S.own[t.idx] === t.hq && S.def[t.idx] < bd){ bd = S.def[t.idx]; bi = t.idx; }
+    return bi;
   }
 
   /* ---------------- ふつう ---------------- */
-  function playNormal(S, now){
+  function playNormal(S, now, P, st){
+    const stockOf = wi => S.stock[P][wi], buyW = wi => Sim.buy(S, P, wi);
     if(now >= st.nextBuy){
       st.nextBuy = now + rnd(1.8, 3.4);
       const wts = [0.25, 0.25, 0.2, 0.3];                      // ミサイル・戦車・戦闘機・偵察機
       let r = Math.random(), wi = 0; for(; wi < 3; wi++){ if(r < wts[wi]) break; r -= wts[wi]; }
-      if(wi === 0 && missileTargets(S).n === 0) wi = 1;          // 届く敵マスがないなら、ミサイルは買わず戦車に
-      if(Math.random() < 0.8) buyW(S, wi);
+      if(wi === 0 && missileTargets(S, P).n === 0) wi = 1;          // 届く敵マスがないなら、ミサイルは買わず戦車に
+      if(Math.random() < 0.8) buyW(wi);
     }
     if(now >= st.nextBar){ st.nextBar = now + rnd(8, 15); Sim.setBar(S, P, rnd(0.4, 0.7)); }
     if(now >= st.nextFlag){
       st.nextFlag = now + rnd(14, 24);
       const cands = [];
-      for(let i = 0; i < S.own.length; i++) if(S.own[i] === O && nearOwn(S, i, P)) cands.push(i);
+      for(let i = 0; i < S.own.length; i++) if(S.own[i] >= 0 && S.own[i] !== P && nearOwn(S, i, P)) cands.push(i);
       if(cands.length && Math.random() < 0.7) Sim.toggleFlag(S, P, cands[Math.floor(Math.random() * cands.length)]);
-      else Sim.toggleFlag(S, P, S.map.hq[P]);
+      else Sim.toggleFlag(S, P, S.hqOf[P]);
     }
   }
 
   /* ---------------- つよい ---------------- */
-  function playAdvanced(S, now){
+  function playAdvanced(S, now, P, st){
     if(now < st.nextPlan) return;
     st.nextPlan = now + 1.0;
-    const tiles = S.map.tiles, hq = S.map.hq[P], ehq = S.map.hq[O];
+    const stockOf = wi => S.stock[P][wi], buyW = wi => Sim.buy(S, P, wi);
+    const tiles = S.map.tiles, hq = S.hqOf[P], ehq = weakestEnemyHq(S, P);
     let mine = 0, enemy = 0, expand = 0, threat = 0;
     const atkC = [], defC = [];
     for(let i = 0; i < S.own.length; i++){
@@ -3623,7 +3724,7 @@ const CPU = (function(){
           const sc = f * (1 - hp(S, i)) * (t.hq >= 0 ? 2 : t.key ? 1.5 : 1) + (hp(S, i) < 0.35 ? 0.6 : 0);
           threat += sc; defC.push([sc + (t.hq >= 0 ? 0.3 : 0), i]);
         }
-      }else if(o === O){
+      }else if(o >= 0){
         enemy++;
         if(t.hq >= 0) atkC.push([(S.def[i] <= 110 ? 5 : S.t > S.matchSec * 0.4 ? 1.6 : 0.4), i]);
         else if(nearOwn(S, i, P)){ const d = S.def[i]; atkC.push([(t.key ? 3 : 1) + 2 * Math.max(0, 1 - d / 60), i]); }
@@ -3633,7 +3734,7 @@ const CPU = (function(){
         atkC.push([(t.key ? 3.5 : 0.8) + (mine < 10 ? 0.6 : 0), i]);
       }else if(t.key) atkC.push([2.0, i]);
     }
-    const hqHp = hp(S, hq), ehqDef = S.def[ehq], mt = missileTargets(S);
+    const hqHp = hp(S, hq), ehqDef = ehq >= 0 ? S.def[ehq] : Infinity, mt = missileTargets(S, P);
     /* 比率バー(上=侵略): 状況に合わせて動かす */
     let bar = 0.6;
     if(mine < 8 && expand > 0) bar = 0.78;
@@ -3657,17 +3758,17 @@ const CPU = (function(){
       if(Sim.stockTotal(S, P) >= Sim.stockCap(S, P)) break;
       const keyOpen = S.map.keys.some(k => S.own[k] !== P && (nearOwn(S, k, P) || S.own[k] === -1));
       let wi;
-      if(expand > 0 && mine < 10 && stockOf(S, 3) < 2) wi = 3;                                   // 偵察機: 無所属マスを広げる
-      else if(keyOpen && stockOf(S, 2) < 1) wi = 2;                                              // 戦闘機: 要所を取りに行く
-      else if(mt.n > 0 && (mt.hq || atkC.some(x => x[0] >= 2.5 && S.own[x[1]] === O)) && stockOf(S, 0) < 3) wi = 0;   // ミサイル: 射程内に狙う敵マスがあるとき
-      else if(ehqDef <= 140 && stockOf(S, 2) < 2) wi = 2;                                        // 本拠地が弱っているが射程外 → 戦闘機
-      else if((threat > 1.5 || hqHp < 0.75) && stockOf(S, 1) < 2) wi = 1;                        // 戦車: 守り
+      if(expand > 0 && mine < 10 && stockOf(3) < 2) wi = 3;                                   // 偵察機: 無所属マスを広げる
+      else if(keyOpen && stockOf(2) < 1) wi = 2;                                              // 戦闘機: 要所を取りに行く
+      else if(mt.n > 0 && (mt.hq || atkC.some(x => x[0] >= 2.5 && S.own[x[1]] >= 0 && S.own[x[1]] !== P)) && stockOf(0) < 3) wi = 0;   // ミサイル: 射程内に狙う敵マスがあるとき
+      else if(ehqDef <= 140 && stockOf(2) < 2) wi = 2;                                        // 本拠地が弱っているが射程外 → 戦闘機
+      else if((threat > 1.5 || hqHp < 0.75) && stockOf(1) < 2) wi = 1;                        // 戦車: 守り
       else{
         const wts = [mt.n > 0 ? 0.3 : 0, 0.25, 0.25, 0.2];
         const sum = wts.reduce((a, b) => a + b, 0);
         let r = Math.random() * sum; wi = 0; for(; wi < 3; wi++){ if(r < wts[wi]) break; r -= wts[wi]; }
       }
-      if(!buyW(S, wi)) break;
+      if(!buyW(wi)) break;
     }
   }
 
@@ -3675,13 +3776,16 @@ const CPU = (function(){
     if(!isCpu() || !G.S || G.phase !== 'game' || G.S.winner !== -2) return;
     if(typeof GM === 'undefined' || !GM.running || GM.paused || GM.finished) return;
     const S = G.S, now = S.t;
-    if(G.rules.cpuLevel === 'a') playAdvanced(S, now); else playNormal(S, now);
+    for(const P of cpuSlots()){
+      const st = brains.get(P); if(!st || S.elim[P]) continue;
+      if(G.rules.cpuLevel === 'a') playAdvanced(S, now, P, st); else playNormal(S, now, P, st);
+    }
   }
   function start(){
     stop();
-    if(!isCpu()) return;
-    st = {nextBuy:rnd(2, 4), nextBar:rnd(6, 10), nextFlag:rnd(8, 14), nextPlan:2};
-    timer = setInterval(tick, CONFIG.CPU.tickMs);
+    brains.clear();
+    for(const P of cpuSlots()) brains.set(P, {nextBuy:rnd(2, 4), nextBar:rnd(6, 10), nextFlag:rnd(8, 14), nextPlan:2});
+    if(brains.size) timer = setInterval(tick, CONFIG.CPU.tickMs);
   }
   function stop(){ clearInterval(timer); timer = null; }
   return {isCpu, scheduleAnswer, start, stop};
@@ -3695,7 +3799,7 @@ const CPU = (function(){
    ===================================================================== */
 const GM = {
   running:false, paused:false, finished:false, last:0, acc:0, tickN:0, seq:0, pend:[], snaps:[], raf:0, timer:0,
-  hqHit:[0, 0], angs:new Map(), ot:false, opt:new Map(), myBar:0.5, dragBar:false, barSent:0, lastDraw:0, uiAt:0,
+  hqHit:[0, 0, 0, 0], flip:false, elimSeen:null, angs:new Map(), ot:false, opt:new Map(), myBar:0.5, dragBar:false, barSent:0, lastDraw:0, uiAt:0,
   shopSig:'', hudSig:'', clockSig:'', cdT:0, endT:0, waitT:0, map:null, pinAt:0, otT:0
 };
 const HUD = {
@@ -3711,25 +3815,26 @@ const Game = {
   async hostStart(){
     if(G.role !== 'host' || G.phase !== 'lobby') return;
     const P = G.players;
-    if(!P[1] || !P[1].online){ UI.toast('相手が入室していません'); return; }
-    if(!P[0].color && !P[1].color){ P[0].color = 'red'; P[1].color = 'blue'; }
-    else if(!P[0].color) P[0].color = P[1].color === 'red' ? 'blue' : 'red';
-    else if(!P[1].color) P[1].color = P[0].color === 'red' ? 'blue' : 'red';
+    if(P.filter(p => p && (p.online || p.cpu)).length < 2){ UI.toast('相手が入室していません'); return; }
+    const used = new Set(P.filter(p => p && p.color).map(p => p.color));
+    for(const p of P){ if(p && !p.color){ p.color = COLOR_KEYS.find(c => !used.has(c)) || 'red'; used.add(p.color); } }
     try{ await setBook(G.rules.book || 'teppeki'); }
     catch(e){ UI.toast('単語データを読み込めませんでした'); return; }
     const R = G.rules;
-    G.S = Sim.create({size:R.size, matchSec:R.matchMin * 60, simpleJudge:Settings.v.simple ? 1 : 0});
+    G.matchSlots = Game.activeSlots();
+    G.S = Sim.create({size:R.size, matchSec:R.matchMin * 60, simpleJudge:Settings.v.simple ? 1 : 0, active:G.matchSlots});
     G.phase = 'game'; G.result = null;
     Net.sendGuest({t:'start', rules:R, players:Game.playersInfo(), re:0});
     Game.setup(false);
     Game.countdown(() => { if(G.phase !== 'game' || !G.S) return; GM.running = true; GM.last = performance.now(); qeStart(); CPU.start(); });
   },
-  playersInfo(){ return G.players.map(p => ({name:p.name, flag:p.flag, castle:p.castle, color:p.color})); },
+  playersInfo(){ return G.players.map(p => p ? {name:p.name, flag:p.flag, castle:p.castle, color:p.color} : null); },
+  activeSlots(){ return G.players.map((p, i) => p ? i : -1).filter(i => i >= 0); },
   /* ---------- 開始(ゲスト) ---------- */
   async beginGuest(m){
     if(!m || !m.rules || !Array.isArray(m.players)) return;
-    G.rules = m.rules; G.players = m.players.map(p => ({name:p.name, flag:p.flag, castle:p.castle, color:p.color, online:true}));
-    G.phase = 'game'; G.S = null;
+    G.rules = m.rules; G.players = m.players.map(p => p ? {name:p.name, flag:p.flag, castle:p.castle, color:p.color, online:true} : null);
+    G.phase = 'game'; G.S = null; G.matchSlots = Game.activeSlots();
     try{ await setBook(G.rules.book || 'teppeki'); }catch(e){ UI.toast('単語データの読み込みに失敗しました'); }
     Game.setup(!!m.re);
     UI.showWait(false);
@@ -3738,21 +3843,23 @@ const Game = {
   /* ---------- 共通の初期化 ---------- */
   setup(re){
     Game.stopLoops();
-    GM.snaps = []; GM.pend = []; GM.opt.clear(); GM.angs.clear(); GM.hqHit = [0, 0]; GM.finished = false; GM.ot = false; GM.paused = false;
+    GM.snaps = []; GM.pend = []; GM.opt.clear(); GM.angs.clear(); GM.hqHit = [0, 0, 0, 0]; GM.elimSeen = null; GM.finished = false; GM.ot = false; GM.paused = false;
     GM.seq = 0; GM.tickN = 0; GM.acc = 0; GM.myBar = 0.5; GM.shopSig = ''; GM.hudSig = ''; GM.clockSig = ''; GM.running = false;
     document.body.classList.remove('ot'); $('otBanner').classList.remove('show');
     const R = G.rules;
     if(G.role === 'guest'){
       GM.map = Sim.makeMap(R.size);
-      const S0 = Sim.create({size:R.size, matchSec:R.matchMin * 60});
+      const S0 = Sim.create({size:R.size, matchSec:R.matchMin * 60, active:Game.activeSlots()});
       GM.snaps.push({rt:performance.now(), m:Sim.pack(S0, 0)});
     }
+    const hqTile = Game.map().tiles.find(t => t.hq === G.me);
+    GM.flip = !!(hqTile && hqTile.y < Game.map().P0.y);
     QV.reset();
     UI.buildGameUI();
     UI.showScreen('game');
     SimpleStats.render();
-    Draw.setMap(Game.map(), G.role === 'guest');
-    requestAnimationFrame(() => { Draw.resize(); Draw.setMap(Game.map(), G.role === 'guest'); });
+    Draw.setMap(Game.map(), GM.flip);
+    requestAnimationFrame(() => { Draw.resize(); Draw.setMap(Game.map(), GM.flip); });
     Game.setBarUI(0.5);
     Game.startLoops();
     if(!re && !Settings.v.simple && !tourDone('game')) setTimeout(() => { if(G.phase === 'game' && !GM.finished) Tour.run(Tour.gameSteps(), {key:'game', nb:true}); }, 4600);
@@ -3786,6 +3893,8 @@ const Game = {
     while(GM.acc >= 0.05 && n < 60){
       GM.acc -= 0.05; n++;
       Sim.step(S, 0.05);
+      if(!GM.elimSeen) GM.elimSeen = S.elim.slice();
+      else for(const p of S.active) if(S.elim[p] && !GM.elimSeen[p]){ GM.elimSeen[p] = true; const pl2 = G.players[p]; if(pl2) Net.sysChat('💥 ' + pl2.name + 'さんの本陣が落ちました'); }
       const evs = S.events.splice(0);
       if(evs.length){ Game.handleEvents(evs); for(const e of evs) GM.pend.push(e); if(GM.pend.length > 60) GM.pend.splice(0, GM.pend.length - 60); }
       GM.tickN++;
@@ -3795,7 +3904,7 @@ const Game = {
     }
   },
   sendSnap(){
-    const S = G.S; if(!S || !Net.conn || !Net.conn.open){ GM.pend.length = 0; return; }
+    const S = G.S; if(!S || (Net.conns.size && !Net.anyConnOpen())){ GM.pend.length = 0; return; }
     for(const e of GM.pend) S.events.push(e);
     GM.pend.length = 0;
     Net.sendGuest(Object.assign({t:'snap'}, Sim.pack(S, ++GM.seq)));
@@ -3806,33 +3915,43 @@ const Game = {
     qeStop(); CPU.stop();
     let rate = null;
     if(Settings.v.simple && S.reason !== 'forfeit'){
-      const A = SimpleStats.players[0], B = SimpleStats.players[1];
-      const r0 = A ? A.rating : 30, r1 = B ? B.rating : 30;
-      rate = [Math.round(r0 * 10) / 10, Math.round(r1 * 10) / 10];
-      if(rate[0] !== rate[1]){ S.winner = rate[0] > rate[1] ? 0 : 1; S.reason = 'rating'; }
-      else { S.winner = -1; S.reason = 'draw'; }
+      rate = [0, 1, 2, 3].map(i => { const s = SimpleStats.players[i]; return Math.round((s ? s.rating : 30) * 10) / 10; });
+      let bw = -1, br = -1, tie = false;
+      for(const p of S.active){ if(rate[p] > br){ br = rate[p]; bw = p; tie = false; } else if(rate[p] === br) tie = true; }
+      if(bw >= 0 && !tie){ S.winner = bw; S.reason = 'rating'; } else { S.winner = -1; S.reason = 'draw'; }
     }
-    const avgMs = [0, 1].map(i => { const s = SimpleStats.players[i]; return s && s.attempts ? Math.round(s.totalMs / s.attempts) : -1; });
-    const res = {w:S.winner, rs:S.reason, rate:rate, avg:avgMs, pts:[Math.round(S.pts[0]), Math.round(S.pts[1])], tiles:[Sim.tileCount(S, 0), Sim.tileCount(S, 1)],
-                 score:[Sim.scoreOf(S, 0), Sim.scoreOf(S, 1)], qs:QE.stat.map(x => Object.assign({}, x)), st:S.stat.map(x => Object.assign({}, x)), n:QE.n, t:Math.round(S.t)};
+    const avgMs = [0, 1, 2, 3].map(i => { const s = SimpleStats.players[i]; return s && s.attempts ? Math.round(s.totalMs / s.attempts) : -1; });
+    const res = {w:S.winner, rs:S.reason, rate:rate, avg:avgMs, pts:S.pts.map(v => Math.round(v)), tiles:[0, 1, 2, 3].map(i => Sim.tileCount(S, i)),
+                 score:[0, 1, 2, 3].map(i => Sim.scoreOf(S, i)), qs:QE.stat.map(x => Object.assign({}, x)), st:S.stat.map(x => Object.assign({}, x)), n:QE.n, t:Math.round(S.t)};
+    res.rank = Game.rankPlayers(res);
     G.result = res;
     Game.sendSnap();
     Net.sendGuest({t:'end', res});
     Game.onEnd(res);
   },
+  /* 順位: 勝者 → 生存者を点数順 → 脱落した順(遅くまで残った方が上)。簡易モードは偏差値順 */
+  rankPlayers(res){
+    const S = G.S, act = S.active.slice();
+    if(res.rate) return act.slice().sort((a, b) => (res.rate[b] - res.rate[a]) || (res.score[b] - res.score[a]));
+    const alive = act.filter(p => !S.elim[p]), dead = act.filter(p => S.elim[p]);
+    const ds = p => { let s = 0; for(let i = 0; i < S.own.length; i++) if(S.own[i] === p) s += S.def[i]; return s; };
+    alive.sort((a, b) => (Sim.scoreOf(S, b) - Sim.scoreOf(S, a)) || (ds(b) - ds(a)));
+    if(S.winner >= 0){ const wi = alive.indexOf(S.winner); if(wi > 0){ alive.splice(wi, 1); alive.unshift(S.winner); } }
+    dead.sort((a, b) => S.elimOrder.indexOf(b) - S.elimOrder.indexOf(a));
+    return alive.concat(dead);
+  },
   postMissSummary(){
-    const items = QZ.history.filter(e => e.result === 'timeout' || e.result === 'wrong' || e.myMiss || e.oppMiss).slice().reverse();
+    const items = QZ.history.filter(e => e.result === 'timeout' || e.result === 'wrong' || (e.missBy && e.missBy.length)).slice().reverse();
     if(!items.length){ Net.sysChat('📋 今回のミス・時間切れは無かったよ👏'); return; }
-    const nm = i => (G.resPlayers && G.resPlayers[i] && G.resPlayers[i].name) || (i === 0 ? 'ホスト' : 'ゲスト');
-    const meI = G.me, opI = 1 - G.me;
+    const nm = i => (G.resPlayers && G.resPlayers[i] && G.resPlayers[i].name) || ('プレイヤー' + (i + 1));
     Net.sysChat('📋 ミス・時間切れまとめ（' + items.length + '問）');
     for(const e of items){
-      const myT = e.result === 'timeout' ? '時間切れ' : (e.myMiss || e.result === 'wrong') ? 'ミス' : null;
-      const opT = e.result === 'timeout' ? '時間切れ' : (e.oppMiss || e.result === 'wrong') ? 'ミス' : null;
       const tags = [];
-      if(myT) tags.push(nm(meI) + '：' + myT);
-      if(opT) tags.push(nm(opI) + '：' + opT);
-      if(!tags.length) tags.push('両者ミス');
+      if(e.result === 'timeout') tags.push('全員：時間切れ');
+      else{
+        for(const i of (e.missBy || [])) tags.push(nm(i) + '：ミス');
+        if(!tags.length) tags.push('全員ミス');
+      }
       Net.sysChat(('Q' + e.n + ' ' + e.word.en + '＝' + e.word.ja + '（' + tags.join('、') + '）').slice(0, 120));
     }
   },
@@ -3850,18 +3969,32 @@ const Game = {
   forfeit(p){
     if(G.role !== 'host' || !G.S || GM.finished) return;
     clearInterval(GM.waitT); UI.showWait(false);
-    G.S.winner = 1 - p; G.S.reason = 'forfeit'; Game.finish();
+    const S = G.S;
+    if(p === 0){
+      let best = -1, bs = -1;
+      for(const q of S.active) if(q !== 0 && !S.elim[q]){ const sc = Sim.scoreOf(S, q); if(sc > bs){ bs = sc; best = q; } }
+      S.winner = best; S.reason = 'forfeit'; Game.finish(); return;
+    }
+    const wasPaused = GM.paused;
+    Sim.eliminate(S, p, 'forfeit');
+    const pl2 = G.players[p]; if(pl2) Net.sysChat(pl2.name + 'さんが退出しました');
+    if(S.winner !== -2) Game.finish();
+    else if(wasPaused){ GM.paused = false; GM.last = performance.now(); if(GM.running) qeResume(); }
   },
-  pauseForDisconnect(){
+  pauseForDisconnect(p){
+    if(GM.paused) return;
     GM.paused = true; qePause();
+    const nm = (G.players[p] && G.players[p].name) || '相手';
     const t0 = Date.now(); clearInterval(GM.waitT);
-    const upd = () => { const left = Math.max(0, CONFIG.RECONNECT_SEC - Math.floor((Date.now() - t0) / 1000)); UI.showWait(true, '相手の接続が切れました。再接続を待っています…(あと' + left + '秒)'); };
+    const upd = () => { const left = Math.max(0, CONFIG.RECONNECT_SEC - Math.floor((Date.now() - t0) / 1000)); UI.showWait(true, nm + 'の接続が切れました。再接続を待っています…(あと' + left + '秒)'); };
     upd(); GM.waitT = setInterval(upd, 1000);
   },
-  resumeAfterReconnect(){
+  resumeAfterReconnect(p){
+    Net.sendTo(p, {t:'start', rules:G.rules, players:Game.playersInfo(), re:1});
+    if(!G.S || GM.finished){ clearInterval(GM.waitT); UI.showWait(false); return; }
+    const stillDown = G.players.some((pl, i) => pl && !pl.cpu && !pl.online && !G.S.elim[i]);
+    if(stillDown) return;
     clearInterval(GM.waitT); UI.showWait(false);
-    if(!G.S || GM.finished){ return; }
-    Net.sendGuest({t:'start', rules:G.rules, players:Game.playersInfo(), re:1});
     GM.paused = false; GM.last = performance.now();
     if(GM.running) qeResume();
   },
@@ -3869,13 +4002,18 @@ const Game = {
   onBought(p){ /* 相手の購入(ホスト側が受ける)。表示はスナップショットで反映 */ },
 
   tryReadyStart(){
-    if(G.role !== 'host' || G.phase !== 'lobby' || !G.readyBy || !G.readyBy[0] || !G.readyBy[1]) return;
-    G.readyBy = [false, false];
+    if(G.role !== 'host' || G.phase !== 'lobby' || !G.readyBy) return;
+    const humans = G.players.map((p, i) => (p && !p.cpu) ? i : -1).filter(i => i >= 0);
+    if(G.players.filter(p => p).length < 2 || !humans.length) return;
+    if(!humans.every(i => G.readyBy[i])) return;
+    G.readyBy = [false, false, false, false];
     Game.hostStart();
   },
   tryRematch(){
-    if(G.role !== 'host' || G.phase !== 'result' || !G.rematch || !G.rematch.me || !G.rematch.opp) return;
-    G.rematch = {me:false, opp:false};
+    if(G.role !== 'host' || G.phase !== 'result' || !G.rematchBy) return;
+    const humans = (G.matchSlots || []).filter(i => G.players[i] && !G.players[i].cpu && G.players[i].online);
+    if(!humans.length || !humans.every(i => G.rematchBy[i])) return;
+    G.rematchBy = [false, false, false, false];
     Game.hostToLobby();
     Game.hostStart();
   },
@@ -3886,7 +4024,7 @@ const Game = {
     Net.sendGuest({t:'tolobby'}); Net.broadcastLobby();
   },
   toLobby(){
-    Game.stop(); G.phase = 'lobby'; G.S = null; GM.snaps = []; GM.finished = false; G.readyBy = [false, false];
+    Game.stop(); G.phase = 'lobby'; G.S = null; GM.snaps = []; GM.finished = false; G.readyBy = [false, false, false, false];
     UI.showScreen('lobby'); UI.onLobbyChanged();
   },
 
@@ -3895,6 +4033,7 @@ const Game = {
     if(G.phase !== 'game' || !m || !Array.isArray(m.own)) return;
     GM.snaps.push({rt:performance.now(), m});
     if(GM.snaps.length > 5) GM.snaps.shift();
+    if(Array.isArray(m.el)) QZ.elimMe = !!m.el[G.me];
     Game.handleEvents(m.ev);
     if(m.ph === 'ot' && !GM.ot) Game.setOT(true);
   },
@@ -3917,7 +4056,7 @@ const Game = {
   },
 
   /* ---------- 描画用の状態 ---------- */
-  teamColors(){ const P = G.players; return [TEAM_COLORS[P[0].color] || TEAM_COLORS.red, TEAM_COLORS[P[1].color] || TEAM_COLORS.blue]; },
+  teamColors(){ return G.players.map((p, i) => TEAM_COLORS[p && p.color] || TEAM_COLORS[COLOR_KEYS[i]] || TEAM_COLORS.red); },
   unitAng(u, x, y, tx, ty, flip){
     const prev = GM.angs.get(u), moved = prev && Math.hypot(x - prev.x, y - prev.y) > 0.004;
     let ang = moved ? Math.atan2(y - prev.y, x - prev.x) : (prev ? prev.ang : Math.atan2(ty - y, tx - x));
@@ -3926,14 +4065,14 @@ const Game = {
     return ang + (flip ? Math.PI : 0);
   },
   view(now){
-    const flip = G.role === 'guest', tiles = Game.map().tiles, P = G.players;
-    if(!P[0] || !P[1]) return null;
-    const colors = Game.teamColors(), castles = [P[0].castle | 0, P[1].castle | 0];
+    const flip = GM.flip, tiles = Game.map().tiles, P = G.players;
+    if(!P[G.me]) return null;
+    const colors = Game.teamColors(), castles = P.map(p => p ? (p.castle | 0) : 0);
     let own, def, units, flags;
     if(G.role === 'host' && G.S){
       const S = G.S; own = S.own; def = S.def;
-      units = S.units.map(u => ({id:u.id, x:u.x, y:u.y, wi:u.wi, ow:u.ow, ang:Game.unitAng(u.id, u.x, u.y, tiles[u.target].x, tiles[u.target].y, false)}));
-      flags = [{atk:S.flags[0].atk, def:S.flags[0].def}, {atk:S.flags[1].atk, def:S.flags[1].def}];
+      units = S.units.map(u => ({id:u.id, x:u.x, y:u.y, wi:u.wi, ow:u.ow, ang:Game.unitAng(u.id, u.x, u.y, tiles[u.target].x, tiles[u.target].y, flip)}));
+      flags = S.flags.map(f => ({atk:f.atk, def:f.def}));
     }else{
       const sn = GM.snaps; if(!sn.length) return null;
       const rt = now - 230; let ia = 0;
@@ -3943,9 +4082,9 @@ const Game = {
       const bm = new Map(); for(const u of b.m.u) bm.set(u[0], u);
       units = a.m.u.map(u => {
         const q = bm.get(u[0]) || u, x = (u[3] + (q[3] - u[3]) * f) / 100, y = (u[4] + (q[4] - u[4]) * f) / 100, tg = tiles[u[5]];
-        return {id:u[0], wi:u[1], ow:u[2], x, y, ang:Game.unitAng(u[0], x, y, tg.x, tg.y, true)};
+        return {id:u[0], wi:u[1], ow:u[2], x, y, ang:Game.unitAng(u[0], x, y, tg.x, tg.y, flip)};
       });
-      flags = [{atk:a.m.pl[0][4], def:a.m.pl[0][5]}, {atk:a.m.pl[1][4], def:a.m.pl[1][5]}];
+      flags = a.m.pl.map(e => ({atk:e[4], def:e[5]}));
       /* 自分のタップはすぐ反映(スナップショットが追いつくまで) */
       if(GM.opt.size){
         const me = G.me, A = new Set(flags[me].atk), D = new Set(flags[me].def);
@@ -3960,16 +4099,16 @@ const Game = {
     if(GM.angs.size > 40){ const cut = performance.now() - 2000; for(const [k, v] of GM.angs) if(v.f < cut) GM.angs.delete(k); }
     return {me:G.me, colors, castles, own, def, units, flags, hqHit:GM.hqHit};
   },
-  /* 最新の状態(ショップ・HUD用): [自分, 相手] */
+  /* 最新の状態(ショップ・HUD用): {me:自分の状態, list:全員分(空き席はnull)} */
   pl(){
-    const me = G.me, op = 1 - me;
+    const me = G.me;
     if(G.role === 'host' && G.S){
       const S = G.S, mk = p => ({pts:Math.round(S.pts[p]), combo:S.combo[p], stock:S.stock[p], cap:Sim.stockCap(S, p), bar:S.bar[p], cd:S.wcd[p]});
-      return [mk(me), mk(op)];
+      return {me:mk(me), list:G.players.map((pl, i) => pl ? mk(i) : null)};
     }
     const sn = GM.snaps; if(!sn.length) return null;
     const m = sn[sn.length - 1].m, mk = p => { const a = m.pl[p]; return {pts:a[0], combo:a[1], stock:a[2], cap:a[6], bar:a[3] / 100, cd:(a[7] || [0,0,0,0]).map(v => v / 10)}; };
-    return [mk(me), mk(op)];
+    return {me:mk(me), list:G.players.map((pl, i) => pl ? mk(i) : null)};
   },
   clock(now){
     const R = G.rules, ms = R.matchMin * 60;
@@ -4002,11 +4141,16 @@ const Game = {
       if(sT){ $('simpleClock').textContent = c.txt; $('simplePhase').textContent = c.ph === 'ot' ? '延長戦' : ''; sT.classList.toggle('ot', c.ph === 'ot'); sT.classList.toggle('low', c.ph !== 'ot' && left <= 10 && left > 0); }
     }
     const pl = Game.pl(); if(!pl) return;
-    const me = pl[0], op = pl[1];
-    const hs = [me.pts, me.combo, op.pts, op.combo].join('|');
+    const me = pl.me;
+    let op = null, opI = -1;
+    pl.list.forEach((e, i) => { if(i !== G.me && e && (!op || e.pts > op.pts)){ op = e; opI = i; } });
+    if(!op) return;
+    const hs = pl.list.map(e => e ? e.pts + ',' + e.combo : '-').join('|');
     if(hs !== GM.hudSig){
       GM.hudSig = hs;
       $('hudPts').textContent = me.pts; $('hudPtsOpp').textContent = op.pts;
+      const opn = G.players[opI];
+      if(opn){ $('hudNameOpp').textContent = opn.name; $('hudFlagOpp').innerHTML = flagSvg(opn.flag); $('hud').style.setProperty('--op-col', TEAM_COLORS[opn.color] || '#888'); }
       const cm = $('hudCombo'), co = $('hudComboOpp');
       cm.innerHTML = '<span class="cw">連続 </span>' + me.combo; cm.classList.toggle('zero', me.combo === 0);
       co.innerHTML = '<span class="cw">連続 </span>' + op.combo; co.classList.toggle('zero', op.combo === 0);
@@ -4045,10 +4189,10 @@ const Game = {
   buy(k){
     if(G.phase !== 'game' || GM.finished || !(k >= 0 && k < 4)) return;
     const pl = Game.pl(); if(!pl) return;
-    const me = pl[0], total = me.stock.reduce((a, b) => a + b, 0);
+    const me = pl.me, total = me.stock.reduce((a, b) => a + b, 0);
     if(me.pts < Sim.price(k) || total >= me.cap){ Snd.play('nobuy'); vib([20]); const b = $('shb' + k); if(b){ b.classList.remove('shake'); void b.offsetWidth; b.classList.add('shake'); } return; }
     Snd.play('buy'); vib([12]);
-    if(G.role === 'host'){ if(GM.running) Sim.buy(G.S, 0, k); GM.shopSig = ''; Game.updateShop(Game.pl()[0]); }
+    if(G.role === 'host'){ if(GM.running) Sim.buy(G.S, G.me, k); GM.shopSig = ''; Game.updateShop(Game.pl().me); }
     else Net.sendHost({t:'buy', k});
   },
 
@@ -4059,7 +4203,7 @@ const Game = {
   },
   setBar(v, end){
     v = clamp(v, 0, 1); GM.myBar = v; Game.setBarUI(v);
-    if(G.role === 'host'){ if(G.S) Sim.setBar(G.S, 0, v); }
+    if(G.role === 'host'){ if(G.S) Sim.setBar(G.S, G.me, v); }
     else{
       const now = Date.now();
       if(end || now - GM.barSent > 120){ GM.barSent = now; Net.sendHost({t:'bar', v:Math.round(v * 100)}); }
@@ -4070,7 +4214,7 @@ const Game = {
     if(G.phase !== 'game' || GM.finished) return;
     const idx = Draw.hit(px, py); if(idx < 0) return;
     Snd.play('tick'); vib([8]);
-    if(G.role === 'host'){ if(GM.running && G.S) Sim.toggleFlag(G.S, 0, idx); return; }
+    if(G.role === 'host'){ if(GM.running && G.S) Sim.toggleFlag(G.S, G.me, idx); return; }
     const sn = GM.snaps; if(!sn.length) return;
     const m = sn[sn.length - 1].m, mine = m.own[idx] === G.me, kind = mine ? 'def' : 'atk';
     const cur = (mine ? m.pl[G.me][5] : m.pl[G.me][4]).indexOf(idx) >= 0, o = GM.opt.get(idx);
@@ -4162,13 +4306,13 @@ const UI = {
     if(Tour.active){ Tour.end(); return; }
     const ph = G.phase; if(ph === 'home') return;
     let msg;
-    if(ph === 'lobby') msg = G.role === 'host' ? (G.players[1] && G.players[1].online && !G.players[1].cpu ? 'ホームに戻ります。部屋とホストは相手に引き継がれます。よろしいですか?' : '部屋を閉じてホームに戻ります。よろしいですか?') : '部屋から退出してホームに戻ります。よろしいですか?';
+    if(ph === 'lobby') msg = G.role === 'host' ? (G.players.some((p, i) => i > 0 && p && p.online && !p.cpu) ? 'ホームに戻ります。部屋とホストは相手に引き継がれます。よろしいですか?' : '部屋を閉じてホームに戻ります。よろしいですか?') : '部屋から退出してホームに戻ります。よろしいですか?';
     else if(ph === 'game') msg = '試合の途中で退出すると、あなたの負けになります。よろしいですか?';
     else msg = 'ホームに戻ります。よろしいですか?';
     UI.confirm(msg, '退出する', () => UI.leaveToHome());
   },
   leaveToHome(){
-    if(G.role === 'host' && G.phase === 'game' && G.S && !GM.finished && G.players[1]) Game.forfeit(0);
+    if(G.role === 'host' && G.phase === 'game' && G.S && !GM.finished && G.players.some(p => p)) Game.forfeit(0);
     Game.stop(); Net.leave();
     UI.showScreen('home'); UI.renderHome(); UI.refreshTemplates();
     if(UI._pushed){ UI._pushed = false; UI._ignorePop = true; try{ history.back(); }catch(e){} }
@@ -4261,7 +4405,7 @@ const UI = {
     Net.createLocalRoom(); UI.enterLobby();
   },
   enterLobby(){
-    G.phase = 'lobby'; G.chat = []; G.unread = 0; UI.tab = 'rules'; G.readyBy = [false, false];
+    G.phase = 'lobby'; G.chat = []; G.unread = 0; UI.tab = 'rules'; G.readyBy = [false, false, false, false];
     $('chatLog').innerHTML = ''; $('chatLog2').innerHTML = '';
     UI.showScreen('lobby'); UI.renderLobby();
     Net.sysChat(G.local ? 'CPU対戦(ひとり用)の部屋です' : '「' + G.profile.name + '」が部屋を作りました' + (G.template ? '(合言葉の部屋)' : ''));
@@ -4303,21 +4447,21 @@ const UI = {
     $('lbCode').textContent = G.local ? 'CPU対戦' : G.code;
     const cp = document.querySelector('.lb-code [data-act="copy-code"]'); if(cp) cp.hidden = !!G.local;
     const lbl = document.querySelector('.lb-code .lbl'); if(lbl) lbl.hidden = !!G.local;
-    const colorOf = c => c === 'red' ? 'var(--c-red)' : c === 'blue' ? 'var(--c-blue)' : 'transparent';
-    $('lbPlayers').innerHTML = [0, 1].map(i => {
+    const colorOf = c => ({red:'var(--c-red)', blue:'var(--c-blue)', green:'var(--c-green)', purple:'var(--c-purple)'}[c] || 'transparent');
+    $('lbPlayers').innerHTML = [0, 1, 2, 3].map(i => {
       const p = G.players[i];
-      if(!p) return `<div class="pcard empty"><span>相手の入室を待っています…</span><small>ルームコード <b>${esc(G.code)}</b> を伝えてください</small>
-        ${G.role === 'host' ? '<button type="button" class="pill-btn sm cpu-add" data-act="cpu-add">CPUと対戦する</button>' : ''}</div>`;
+      if(!p) return '';
       const me = i === G.me;
       const sub = p.cpu ? 'CPU<wbr>(自動で対戦)' : (i === 0 ? '部屋主' : '参加者') + (me ? '・<wbr>あなた' : '') + (p.online === false ? '・<wbr>切断中' : '');
       return `<div class="pcard ${me ? 'me' : ''} ${p.online === false ? 'off' : ''}">
         <span class="fl">${flagSvg(p.flag)}</span>
-        <div class="pi"><b>${esc(p.name)}</b><small>${sub}</small>${!me && !p.cpu ? '<span class="ping na" id="pingLobby"></span>' : ''}</div>
+        <div class="pi"><b>${esc(p.name)}</b><small>${sub}</small>${!me && !p.cpu && i === G.players.findIndex((q, j) => j !== G.me && q && !q.cpu) ? '<span class="ping na" id="pingLobby"></span>' : ''}</div>
         <span class="cdot" style="background:${colorOf(p.color)}" title="チームカラー"></span>
-        ${G.role === 'host' && i === 1 && !p.cpu ? '<button type="button" class="pill-btn sm danger" data-act="kick">追放</button>' : ''}
-        ${G.role === 'host' && i === 1 && p.cpu && !G.local ? '<button type="button" class="pill-btn sm" data-act="cpu-remove">外す</button>' : ''}
+        ${G.role === 'host' && i > 0 && !p.cpu ? '<button type="button" class="pill-btn sm danger" data-act="kick" data-slot="' + i + '">追放</button>' : ''}
+        ${G.role === 'host' && i > 0 && p.cpu && !G.local ? '<button type="button" class="pill-btn sm" data-act="cpu-remove" data-slot="' + i + '">外す</button>' : ''}
       </div>`;
-    }).join('');
+    }).join('') + (G.players.some(p => !p) ? `<div class="pcard empty"><span>あと${G.players.filter(p => !p).length}人まで入れます（最大${CONFIG.MAX_PLAYERS}人）</span><small>ルームコード <b>${esc(G.code)}</b> を伝えてください</small>
+        ${G.role === 'host' ? '<button type="button" class="pill-btn sm cpu-add" data-act="cpu-add">CPUを追加する</button>' : ''}</div>` : '');
     UI.renderRules();
     UI.renderLobbyFoot();
     UI.setTab(UI.tab, true);
@@ -4326,9 +4470,10 @@ const UI = {
   /* 通信速度の表示(大富豪と同じ: 緑=快適 / 黄=ふつう / 赤=遅い) */
   showPing(){
     let txt, cls;
-    const cpuMatch = G.local || (G.players[1] && G.players[1].cpu);
+    const cpuMatch = G.local || (G.players.filter(p => p).length > 1 && G.players.every((p, i) => i === G.me || !p || p.cpu));
+    const connected = G.role === 'host' ? Net.anyConnOpen() : (Net.conn && Net.conn.open);
     if(cpuMatch){ txt = 'CPU'; cls = 'cpu'; }
-    else if(!Net.conn || !Net.conn.open){ txt = '未接続'; cls = 'na'; }
+    else if(!connected){ txt = '未接続'; cls = 'na'; }
     else if(!Net.rtt){ txt = '計測中'; cls = 'na'; }
     else{ txt = Net.rtt + 'ms'; cls = Net.rtt < 100 ? 'good' : Net.rtt < 250 ? 'mid' : 'bad'; }
     for(const id of ['pingGame', 'pingLobby']){ const e = $(id); if(e){ e.className = 'ping ' + cls; e.innerHTML = '<i></i>' + txt; } }
@@ -4338,7 +4483,7 @@ const UI = {
       ps.innerHTML = '<span class="bars">' + [1, 2, 3, 4].map(i => `<b class="${i <= nBars ? 'on' : ''}"></b>`).join('') + '</span>' + txt; }
   },
   renderRules(){
-    const pane = $('paneRules'), st = pane.scrollTop, R = G.rules, me = G.players[G.me], op = G.players[1 - G.me];
+    const pane = $('paneRules'), st = pane.scrollTop, R = G.rules, me = G.players[G.me];
     if(!R || !me) return;
     const seg = (act, list, cur, extra) => `<div class="seg">${list.map(o => `<button type="button" class="${String(o.v) === String(cur) ? 'active' : ''}" data-act="${act}" data-v="${o.v}" ${o.dis ? 'disabled' : ''}>${esc(o.t)}</button>`).join('')}</div>`;
     const stepper = (key, label, min, max, step) => `
@@ -4347,7 +4492,7 @@ const UI = {
         <output>${esc(ruleText(key, R[key]))}</output>
         <button type="button" data-act="step" data-key="${key}" data-d="1" data-min="${min}" data-max="${max}" data-step="${step}" aria-label="増やす">＋</button></div></div>`;
     let n = 0; R.sections.forEach(i => { const s = SECTIONS[i]; if(s) n += s.endIdx - s.startIdx + 1; });
-    const hasCpu = !!(G.players[1] && G.players[1].cpu);
+    const hasCpu = G.players.some(p => p && p.cpu);
     const sel = new Set(R.sections);
     const bookLoading = (R.book || 'teppeki') !== curBook;
     const gridHtml = bookLoading ? '<p class="hint" style="grid-column:1/-1">単語データを読み込んでいます…</p>' : SECTIONS.map(s => {
@@ -4356,7 +4501,7 @@ const UI = {
       }).join('');
     let h = `<div class="panel"><h2 class="panel-title">自分の設定</h2>
       <div class="row-label">チームカラー</div>
-      ${seg('color', [{v:'red', t:'赤', dis:op && op.color === 'red'}, {v:'blue', t:'青', dis:op && op.color === 'blue'}, {v:'none', t:'おまかせ'}], me.color || 'none')}
+      ${seg('color', COLOR_KEYS.map(c => ({v:c, t:{red:'赤', blue:'青', green:'緑', purple:'紫'}[c], dis:G.players.some((p, i) => i !== G.me && p && p.color === c)})).concat([{v:'none', t:'おまかせ'}]), me.color || 'none')}
       <div class="row-label">本陣の城</div>
       <div class="seg castles">${CASTLE_NAMES.map((nm, i) => `<button type="button" class="${me.castle === i ? 'active' : ''}" data-act="castle" data-v="${i}">${esc(nm)}</button>`).join('')}</div>
     </div>
@@ -4392,16 +4537,15 @@ const UI = {
   },
   renderLobbyFoot(){
     const f = $('lbFoot');
-    const op = G.players[1];
-    const oppIn = !!(op && (op.online || op.cpu));
-    if(!oppIn && !G.local){
+    const total = G.players.filter(p => p).length;
+    if(total < 2 && !G.local){
       f.innerHTML = `<button type="button" class="start-btn" disabled>相手の入室を待っています…(CPUとも遊べます)</button>`;
       return;
     }
-    const cpuOpp = G.local || !!(op && op.cpu);
-    const rb = G.readyBy || [false, false], me = !!rb[G.me], opp = !!rb[1 - G.me];
-    const note = cpuOpp ? '' : `<div class="wait-note">準備: あなた ${me ? 'OK' : '—'} / 相手 ${opp ? 'OK' : '—'}（両方OKですぐ始まります）</div>`;
-    f.innerHTML = `<button type="button" class="start-btn" data-act="ready" ${me ? 'disabled' : ''}>${me ? '準備完了（相手の準備待ち）' : '準備完了'}</button>` + note;
+    const rb = G.readyBy || [false, false, false, false], me = !!rb[G.me];
+    const humans = G.players.map((p, i) => (p && !p.cpu) ? i : -1).filter(i => i >= 0);
+    const note = humans.length <= 1 ? '' : `<div class="wait-note">準備: ${humans.map(i => esc(G.players[i].name) + ' ' + (rb[i] ? 'OK' : '—')).join(' / ')}（全員OKですぐ始まります）</div>`;
+    f.innerHTML = `<button type="button" class="start-btn" data-act="ready" ${me ? 'disabled' : ''}>${me ? '準備完了（みんなの準備待ち）' : '準備完了'}</button>` + note;
   },
   setTab(tab, keep){
     UI.tab = tab;
@@ -4431,7 +4575,7 @@ const UI = {
 
   /* ---------- ゲーム画面の部品 ---------- */
   buildGameUI(){
-    const me = G.players[G.me], op = G.players[1 - G.me], col = c => TEAM_COLORS[c] || '#888';
+    const me = G.players[G.me], op = G.players.find((p, i) => i !== G.me && p) || {name:'相手', flag:'jp', color:null}, col = c => TEAM_COLORS[c] || '#888';
     $('hudNameMe').textContent = me.name; $('hudNameOpp').textContent = op.name;
     $('hudFlagMe').innerHTML = flagSvg(me.flag); $('hudFlagOpp').innerHTML = flagSvg(op.flag);
     const hud = $('hud'); hud.style.setProperty('--me-col', col(me.color)); hud.style.setProperty('--op-col', col(op.color));
@@ -4450,7 +4594,7 @@ const UI = {
     const p = PINS[i]; if(!p || G.phase !== 'game') return;
     const now = Date.now(); if(now - GM.pinAt < CONFIG.PIN_COOLDOWN_MS) return; GM.pinAt = now;
     UI.pin(G.me, p, false);
-    if(G.role === 'host') Net.sendGuest({t:'pin', from:0, p}); else Net.sendHost({t:'pin', p});
+    if(G.role === 'host') Net.sendGuest({t:'pin', from:G.me, p}); else Net.sendHost({t:'pin', p});
   },
   pin(from, p, remote){
     if(!PINS.includes(p)) return;
@@ -4467,13 +4611,28 @@ const UI = {
   /* ---------- 結果 ---------- */
   showResult(res){
     UI.showScreen('result');
-    G.rematch = {me:false, opp:false}; G.hostGone = false;
-    const P = G.resPlayers || G.players, me = G.me, op = 1 - me;
+    G.rematchBy = [false, false, false, false]; G.hostGone = false;
+    const P = G.resPlayers || G.players, me = G.me;
+    const parts = P.map((p, i) => p ? i : -1).filter(i => i >= 0);
     const isDraw = res.w === -1, win = res.w === me;
     Snd.play(isDraw ? 'draw' : win ? 'win' : 'lose'); vib(win ? [60, 40, 60] : [120]);
+    const nm = i => P[i] ? `<span class="fl">${flagSvg(P[i].flag)}</span><b>${esc(P[i].name)}</b>` : '<b>—</b>';
+    if(parts.length >= 3 && Array.isArray(res.rank)){
+      const myPlace = res.rank.indexOf(me) + 1;
+      $('resHead').className = 'res-head ' + (isDraw ? 'draw' : win ? 'win' : 'lose');
+      $('resHead').innerHTML = `<div class="big">${isDraw ? '引き分け' : win ? '勝利!' : esc((P[res.w] && P[res.w].name) || '相手') + 'さんの勝利'}</div><div class="why">${esc(REASON_TEXT[res.rs] || '')}${!isDraw && !win ? '（あなたは' + myPlace + '位）' : ''}</div>`;
+      const medal = ['🥇', '🥈', '🥉', '🏅'];
+      $('resTable').innerHTML = `<div class="r head"><span>順位・名前</span><em>陣地</em><span>成績</span></div>` + res.rank.map((pi, r) => {
+        const q = (res.qs || [])[pi] || {}, st = (res.st || [])[pi] || {};
+        return `<div class="r"><span>${medal[r] || (r + 1) + '位'} ${nm(pi)}</span><em>${res.score[pi]}点・${res.tiles[pi]}マス</em><span>正解${q.won || 0} / ${res.pts[pi]}pt</span></div>`;
+      }).join('') + `<div class="r foot"><span></span><em>${res.n}問 ・ ${Math.floor(res.t / 60)}分${res.t % 60}秒</em><span></span></div>`;
+      UI.renderResultFoot();
+      UI.addChat({from:-1, text:'試合が終わりました。ここでチャットできます'});
+      return;
+    }
+    const op = parts.find(i => i !== me);
     $('resHead').className = 'res-head ' + (isDraw ? 'draw' : win ? 'win' : 'lose');
     $('resHead').innerHTML = `<div class="big">${isDraw ? '引き分け' : win ? '勝利!' : '敗北…'}</div><div class="why">${esc(REASON_TEXT[res.rs] || '')}</div>`;
-    const nm = i => P[i] ? `<span class="fl">${flagSvg(P[i].flag)}</span><b>${esc(P[i].name)}</b>` : '<b>—</b>';
     const row = (label, a, b) => `<div class="r"><span>${a}</span><em>${label}</em><span>${b}</span></div>`;
     const q = res.qs || [{}, {}], st = res.st || [{}, {}];
     const quizRows = row('正解数', q[me].won, q[op].won) + row('ミス', q[me].ng, q[op].ng) + row('最大連続', q[me].maxCombo, q[op].maxCombo);
@@ -4490,45 +4649,47 @@ const UI = {
   },
   wantReady(){
     if(G.phase !== 'lobby') return;
-    G.readyBy = G.readyBy || [false, false];
+    G.readyBy = G.readyBy || [false, false, false, false];
     if(G.readyBy[G.me]) return;
     G.readyBy[G.me] = true;
-    const op = G.players[1];
-    if(G.local || (op && op.cpu)){ G.readyBy = [false, false]; Game.hostStart(); return; }
+    const humans = G.players.map((p, i) => (p && !p.cpu) ? i : -1).filter(i => i >= 0);
+    if(G.local || humans.length <= 1){ G.readyBy = [false, false, false, false]; Game.hostStart(); return; }
     if(G.role === 'host'){ Net.broadcastLobby(); UI.renderLobbyFoot(); Game.tryReadyStart(); }
     else{ Net.sendHost({t:'readyStart', want:true}); UI.renderLobbyFoot(); }
   },
-  onReadyMsg(m){
+  onReadyMsg(m, si){
     if(G.role !== 'host') return;
-    G.readyBy = G.readyBy || [false, false];
-    G.readyBy[1] = !!m.want;
+    G.readyBy = G.readyBy || [false, false, false, false];
+    G.readyBy[si] = !!m.want;
     Net.broadcastLobby(); UI.renderLobbyFoot(); Game.tryReadyStart();
   },
-  onRematchMsg(m){
+  onRematchMsg(m, si){
     if(G.phase !== 'result') return;
-    G.rematch = G.rematch || {me:false, opp:false};
-    G.rematch.opp = !!m.want;
-    if(m.want) UI.bubble('相手が再戦を希望しています');
+    G.rematchBy = G.rematchBy || [false, false, false, false];
+    G.rematchBy[si] = !!m.want;
+    if(m.want) UI.bubble(((G.players[si] && G.players[si].name) || (G.resPlayers && G.resPlayers[si] && G.resPlayers[si].name) || '相手') + 'が再戦を希望しています');
     UI.renderResultFoot();
     if(G.role === 'host') Game.tryRematch();
   },
   wantRematch(){
     if(G.phase !== 'result') return;
-    G.rematch = G.rematch || {me:false, opp:false};
-    if(G.rematch.me) return;
-    G.rematch.me = true;
-    if(G.local){ G.rematch = {me:false, opp:false}; Game.hostToLobby(); Game.hostStart(); return; }
+    G.rematchBy = G.rematchBy || [false, false, false, false];
+    if(G.rematchBy[G.me]) return;
+    G.rematchBy[G.me] = true;
+    const othersCpu = G.role === 'host' && (G.matchSlots || []).length > 0 && (G.matchSlots || []).every(i => i === G.me || (G.players[i] && G.players[i].cpu));
+    if(G.local || othersCpu){ G.rematchBy = [false, false, false, false]; Game.hostToLobby(); Game.hostStart(); return; }
     if(G.role === 'host'){ Net.sendGuest({t:'rematch', want:true}); UI.renderResultFoot(); Game.tryRematch(); }
     else{ Net.sendHost({t:'rematch', want:true}); UI.renderResultFoot(); }
   },
   renderResultFoot(){
     const f = $('resFoot'); if(!f) return;
-    const rm = G.rematch || {me:false, opp:false};
-    const rmHtml = `<button type="button" class="start-btn" data-act="rematch" ${rm.me ? 'disabled' : ''}>${rm.me ? '再戦OK（相手の返事待ち）' : '再戦する'}</button><div class="wait-note">再戦: あなた ${rm.me ? 'OK' : '—'} / 相手 ${rm.opp ? 'OK' : '—'}（両方OKですぐ始まります）</div>`;
+    const rb = G.rematchBy || [false, false, false, false];
+    const states = (G.matchSlots || []).filter(i => G.resPlayers && G.resPlayers[i]).map(i => esc(G.resPlayers[i].name) + ' ' + (rb[i] ? 'OK' : '—')).join(' / ');
+    const rmHtml = `<button type="button" class="start-btn" data-act="rematch" ${rb[G.me] ? 'disabled' : ''}>${rb[G.me] ? '再戦OK（みんなの返事待ち）' : '再戦する'}</button><div class="wait-note">再戦: ${states}（全員OKですぐ始まります）</div>`;
     if(G.local){
       f.innerHTML = `<button type="button" class="start-btn" data-act="rematch">再戦する</button><button type="button" class="ghost-btn" data-act="again">ロビーへ</button><button type="button" class="ghost-btn" data-act="home">ホームへ</button>`;
     }else if(G.role === 'host'){
-      const ok = !!(G.players[1] && G.players[1].online);
+      const ok = G.players.some((p, i) => i > 0 && p && p.online);
       f.innerHTML = (ok ? rmHtml : `<button type="button" class="start-btn" disabled>相手が退出しました</button>`) +
         `<button type="button" class="ghost-btn" data-act="again" ${ok ? '' : 'disabled'}>ロビーへ</button><button type="button" class="ghost-btn" data-act="home">ホームへ</button>`;
     }else if(G.hostGone){
@@ -4590,7 +4751,7 @@ const Tour = {
     {sel:'#btnHowto', t:'ルールの説明はいつでもここから読めます。'}
   ]; },
   lobbySteps(){ return [
-    {sel:'#lbPlayers', t:'ここに2人の名前が並びます。相手が入るとゲームを始められます。'},
+    {sel:'#lbPlayers', t:'ここにプレイヤーの名前が並びます(最大4人)。相手が入るとゲームを始められます。'},
     {sel:'#paneRules', t:'チームカラー・お城・出題方向(和英/英和/ミックス)・時間・出題範囲を決めます。どちらでも変更でき、チャットに記録されます。'},
     {sel:'#tabChat', t:'ロビーでは自由にチャットできます。ゲーム中はピンズだけです。'},
     {sel:'#lbFoot', t:'準備ができたら、お互いに「準備完了」を押します。両方OKで試合開始です。'}
@@ -4658,7 +4819,7 @@ function handleAct(el){
     case 'create': UI.doCreate(); break;
     case 'solo': UI.doSolo(); break;
     case 'cpu-add': Net.addCpu(); break;
-    case 'cpu-remove': Net.removeCpu(); break;
+    case 'cpu-remove': Net.removeCpu(Number(d.slot)); break;
     case 'cpulv': Net.changeRule('cpuLevel', d.v); break;
     case 'tpl-enter': UI.doTemplate(d.id); break;
     case 'tpl-refresh': UI.refreshTemplates(); break;
@@ -4672,7 +4833,7 @@ function handleAct(el){
     case 'again': Game.hostToLobby(); break;
     case 'rematch': UI.wantRematch(); break;
     case 'takeover': Net.takeoverRoom().then(ok => { if(!ok){ UI.toast('引き継げませんでした'); UI.renderResultFoot(); } }); break;
-    case 'kick': UI.confirm(G.players[1] ? '「' + G.players[1].name + '」を追放しますか?(この部屋には再入室できなくなります)' : '', '追放する', () => Net.kick()); break;
+    case 'kick': { const si = Number(d.slot); UI.confirm(G.players[si] ? '「' + G.players[si].name + '」を追放しますか?(この部屋には再入室できなくなります)' : '', '追放する', () => Net.kick(si)); break; }
     case 'lb-tab': UI.setTab(d.tab); break;
     case 'chat-send': { const inp = $(d.chat); Net.sendChat(inp.value); inp.value = ''; break; }
     case 'color': Net.setColor(d.v === 'none' ? null : d.v); break;
@@ -4705,6 +4866,8 @@ function handleAct(el){
     case 'hist-close': UI.closeModal('mHist'); break;
     case 'hist-item': el.classList.toggle('open'); break;
     case 'cf-ok': { const cb = UI.confirmCb; UI.closeConfirm(); if(cb) cb(); break; }
+    case 'browser-copy': { const u = location.href; if(navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(u).then(() => UI.toast('URLをコピーしました'), () => UI.toast(u)); else UI.toast(u); break; }
+    case 'browser-close': UI.closeModal('mBrowser'); break;
     case 'cf-cancel': UI.closeConfirm(); break;
     case 'tour-next': Tour.next(); break;
     case 'tour-skip': Tour.end(); break;
@@ -4966,6 +5129,10 @@ $('dgClose').addEventListener('click', () => { Diag.stop(); UI.showScreen('home'
 /* =====================================================================
    起動
    ===================================================================== */
+function inAppBrowser(){
+  const ua = navigator.userAgent || '';
+  return /Line\/|FBAN|FBAV|FB_IAB|Instagram|Twitter|TikTok|Musical_ly|MicroMessenger|KAKAOTALK|Snapchat|Pinterest|Discord|; wv\)/.test(ua);
+}
 async function init(){
   Settings.load(); Prof.load();
   const root = document.documentElement;
@@ -4989,6 +5156,7 @@ async function init(){
   root.setAttribute('data-skin', Settings.v.skin); Draw.readPalette();
   UI.renderHome(); UI.renderDataStatus();
   $('loading').classList.add('hide');
+  if(inAppBrowser()) UI.openModal('mBrowser');
   UI.refreshTemplates();
   if(!tourDone('home')) setTimeout(() => { if(G.phase === 'home' && !UI.anyModal()) Tour.run(Tour.homeSteps(), {key:'home'}); }, 700);
 }
