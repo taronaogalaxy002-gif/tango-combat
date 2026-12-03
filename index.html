@@ -2607,13 +2607,17 @@ const BCTransport = {
           if(d.k === 'ping') ch.postMessage({k:'pong'});
           else if(d.k === 'conn'){
             const cid = d.cid;
-            const conn = {onmsg:null, onclose:null, open:true,
+            const conn = {onclose:null, open:true, _q:[], _om:null,
               send(m){ ch.postMessage({k:'hmsg', cid, d:J(m)}); },
               close(){ if(conn.open){ conn.open = false; ch.postMessage({k:'hbye', cid}); } }};
+            Object.defineProperty(conn, 'onmsg', {
+              get(){ return conn._om; },
+              set(fn){ conn._om = fn; if(fn && conn._q.length){ const q = conn._q.splice(0); for(const mm of q) fn(mm); } }
+            });
             h.conns.set(cid, conn);
             ch.postMessage({k:'ok', cid});
             setTimeout(() => { if(h.onconn) h.onconn(conn); }, 0);
-          }else if(d.k === 'msg'){ const c = h.conns.get(d.cid); if(c && c.onmsg) c.onmsg(d.d); }
+          }else if(d.k === 'msg'){ const c = h.conns.get(d.cid); if(c){ if(c.onmsg) c.onmsg(d.d); else c._q.push(d.d); } }
           else if(d.k === 'bye'){ const c = h.conns.get(d.cid); if(c && c.open){ c.open = false; if(c.onclose) c.onclose(); } }
         });
         resolve(h);
@@ -3556,7 +3560,8 @@ const CHANGELOG = [
   {v:'2.1', d:'2026-12-03', items:[
     '対戦が最大4人までできるようになりました（フリー対戦）。陣地モードでは本陣が落ちたプレイヤーは脱落し、最後まで残った人が勝ちです。結果画面に順位が表示されます。',
     'アプリ内ブラウザ（LINEやInstagramなど）で開いたとき、SafariやChromeで開くよう警告が出るようになりました。',
-    '回答した瞬間に解説ポップアップが出るようになりました（間違えたときも、問題の終了を待たずにすぐ解説が見られます）。'
+    '回答した瞬間に解説ポップアップが出るようになりました（間違えたときも、問題の終了を待たずにすぐ解説が見られます）。',
+    '対戦中の通信を差分方式（変わった部分だけ送る）に変え、同期の間隔も半分にしました。相手の動きがより速く・滑らかに反映されます。'
   ]},
   {v:'2.1', d:'2026-12-02', items:[
     '単語帳に「単熟語EX」(第2版・2411語)を追加しました。25セクション(単語編／熟語編／テクニカルターム編)から出題でき、テクニカルターム編は★難単語です。',
@@ -3860,6 +3865,7 @@ const Game = {
     Game.stopLoops();
     GM.snaps = []; GM.pend = []; GM.opt.clear(); GM.angs.clear(); GM.hqHit = [0, 0, 0, 0]; GM.elimSeen = null; GM.finished = false; GM.ot = false; GM.paused = false;
     GM.seq = 0; GM.tickN = 0; GM.acc = 0; GM.myBar = 0.5; GM.shopSig = ''; GM.hudSig = ''; GM.clockSig = ''; GM.running = false;
+    GM.lastPack = null; GM.keyN = 0; GM.curState = null; GM.curSeq = -1;
     document.body.classList.remove('ot'); $('otBanner').classList.remove('show');
     const R = G.rules;
     if(G.role === 'guest'){
@@ -3915,14 +3921,28 @@ const Game = {
       GM.tickN++;
       if(S.phase === 'ot' && !GM.ot) Game.setOT(true);
       if(S.winner !== -2){ Game.finish(); return; }
-      if(GM.tickN % 4 === 0) Game.sendSnap();
+      if(GM.tickN % 2 === 0) Game.sendSnap();
     }
   },
   sendSnap(){
     const S = G.S; if(!S || (Net.conns.size && !Net.anyConnOpen())){ GM.pend.length = 0; return; }
     for(const e of GM.pend) S.events.push(e);
     GM.pend.length = 0;
-    Net.sendGuest(Object.assign({t:'snap'}, Sim.pack(S, ++GM.seq)));
+    const pack = Sim.pack(S, ++GM.seq), last = GM.lastPack;
+    GM.keyN = (GM.keyN || 0) + 1;
+    if(!last || GM.keyN % 25 === 0 || last.own.length !== pack.own.length){
+      Net.sendGuest(Object.assign({t:'snap'}, pack));
+    }else{
+      /* 差分: 変わったマス・部隊だけ送る */
+      const td = [];
+      for(let i = 0; i < pack.own.length; i++) if(pack.own[i] !== last.own[i] || pack.def[i] !== last.def[i]) td.push([i, pack.own[i], pack.def[i]]);
+      const rest = new Map(last.u.map(u => [u[0], u])), uu = [];
+      for(const u of pack.u){ const o = rest.get(u[0]); if(!o || o[1] !== u[1] || o[2] !== u[2] || o[3] !== u[3] || o[4] !== u[4] || o[5] !== u[5] || o[6] !== u[6]) uu.push(u); rest.delete(u[0]); }
+      const msg = {t:'snap', d:1, b:last.k, k:pack.k, tm:pack.tm, ph:pack.ph, el:pack.el, w:pack.w, rs:pack.rs, ev:pack.ev, td, uu, ux:Array.from(rest.keys())};
+      if(JSON.stringify(pack.pl) !== JSON.stringify(last.pl)) msg.pl = pack.pl;
+      Net.sendGuest(msg);
+    }
+    GM.lastPack = pack;
   },
   finish(){
     if(GM.finished) return;
@@ -4005,6 +4025,7 @@ const Game = {
     upd(); GM.waitT = setInterval(upd, 1000);
   },
   resumeAfterReconnect(p){
+    GM.keyN = 999;
     Net.sendTo(p, {t:'start', rules:G.rules, players:Game.playersInfo(), re:1});
     if(!G.S || GM.finished){ clearInterval(GM.waitT); UI.showWait(false); return; }
     const stillDown = G.players.some((pl, i) => pl && !pl.cpu && !pl.online && !G.S.elim[i]);
@@ -4045,12 +4066,33 @@ const Game = {
 
   /* ---------- スナップショット(ゲスト) ---------- */
   onSnap(m){
-    if(G.phase !== 'game' || !m || !Array.isArray(m.own)) return;
-    GM.snaps.push({rt:performance.now(), m});
+    if(G.phase !== 'game' || !m) return;
+    let full = null;
+    if(m.d){
+      const cur = GM.curState;
+      if(!cur || GM.curSeq !== m.b) return;   /* 土台がずれたら次のキーフレーム(全量)を待つ */
+      for(const t of m.td){ cur.own[t[0]] = t[1]; cur.def[t[0]] = t[2]; }
+      if(m.uu.length || m.ux.length){
+        const map = new Map(cur.u.map(u => [u[0], u]));
+        for(const u of m.uu) map.set(u[0], u);
+        for(const id of m.ux) map.delete(id);
+        cur.u = Array.from(map.values());
+      }
+      if(m.pl) cur.pl = m.pl;
+      cur.tm = m.tm; cur.ph = m.ph; cur.el = m.el; cur.w = m.w; cur.rs = m.rs; cur.k = m.k;
+      GM.curSeq = m.k;
+      full = {k:cur.k, tm:cur.tm, ph:cur.ph, own:cur.own.slice(), def:cur.def.slice(), pl:cur.pl, u:cur.u.slice(), el:cur.el, w:cur.w, rs:cur.rs, ev:m.ev || []};
+    }else{
+      if(!Array.isArray(m.own)) return;
+      GM.curState = {k:m.k, tm:m.tm, ph:m.ph, own:m.own.slice(), def:m.def.slice(), pl:m.pl, u:m.u.slice(), el:m.el, w:m.w, rs:m.rs};
+      GM.curSeq = m.k;
+      full = m;
+    }
+    GM.snaps.push({rt:performance.now(), m:full});
     if(GM.snaps.length > 5) GM.snaps.shift();
-    if(Array.isArray(m.el)) QZ.elimMe = !!m.el[G.me];
-    Game.handleEvents(m.ev);
-    if(m.ph === 'ot' && !GM.ot) Game.setOT(true);
+    if(Array.isArray(full.el)) QZ.elimMe = !!full.el[G.me];
+    Game.handleEvents(full.ev);
+    if(full.ph === 'ot' && !GM.ot) Game.setOT(true);
   },
   handleEvents(list){
     if(!list || !list.length) return;
@@ -4090,7 +4132,7 @@ const Game = {
       flags = S.flags.map(f => ({atk:f.atk, def:f.def}));
     }else{
       const sn = GM.snaps; if(!sn.length) return null;
-      const rt = now - 230; let ia = 0;
+      const rt = now - 120; let ia = 0;
       for(let i = sn.length - 1; i >= 0; i--){ if(sn[i].rt <= rt){ ia = i; break; } }
       const a = sn[ia], b = sn[ia + 1] || a, f = a === b ? 0 : clamp((rt - a.rt) / (b.rt - a.rt), 0, 1);
       own = a.m.own; def = a.m.def.map(v => v / 10);
