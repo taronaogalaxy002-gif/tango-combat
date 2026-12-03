@@ -3561,7 +3561,8 @@ const CHANGELOG = [
     '対戦が最大4人までできるようになりました（フリー対戦）。陣地モードでは本陣が落ちたプレイヤーは脱落し、最後まで残った人が勝ちです。結果画面に順位が表示されます。',
     'アプリ内ブラウザ（LINEやInstagramなど）で開いたとき、SafariやChromeで開くよう警告が出るようになりました。',
     '回答した瞬間に解説ポップアップが出るようになりました（間違えたときも、問題の終了を待たずにすぐ解説が見られます）。',
-    '対戦中の通信を差分方式（変わった部分だけ送る）に変え、同期の間隔も半分にしました。相手の動きがより速く・滑らかに反映されます。'
+    '対戦中の通信を差分方式（変わった部分だけ送る）に変え、同期の間隔も半分にしました。相手の動きがより速く・滑らかに反映されます。',
+    'ロビーの「準備完了」を取り消せるようになりました（もう一度押すと解除されます）。'
   ]},
   {v:'2.1', d:'2026-12-02', items:[
     '単語帳に「単熟語EX」(第2版・2411語)を追加しました。25セクション(単語編／熟語編／テクニカルターム編)から出題でき、テクニカルターム編は★難単語です。',
@@ -4602,7 +4603,7 @@ const UI = {
     const rb = G.readyBy || [false, false, false, false], me = !!rb[G.me];
     const humans = G.players.map((p, i) => (p && !p.cpu) ? i : -1).filter(i => i >= 0);
     const note = humans.length <= 1 ? '' : `<div class="wait-note">準備: ${humans.map(i => esc(G.players[i].name) + ' ' + (rb[i] ? 'OK' : '—')).join(' / ')}（全員OKですぐ始まります）</div>`;
-    f.innerHTML = `<button type="button" class="start-btn" data-act="ready" ${me ? 'disabled' : ''}>${me ? '準備完了（みんなの準備待ち）' : '準備完了'}</button>` + note;
+    f.innerHTML = `<button type="button" class="start-btn" data-act="ready">${me ? '準備完了（もう一度押すと解除）' : '準備完了'}</button>` + note;
   },
   setTab(tab, keep){
     UI.tab = tab;
@@ -4707,12 +4708,12 @@ const UI = {
   wantReady(){
     if(G.phase !== 'lobby') return;
     G.readyBy = G.readyBy || [false, false, false, false];
-    if(G.readyBy[G.me]) return;
-    G.readyBy[G.me] = true;
+    const want = !G.readyBy[G.me];
+    G.readyBy[G.me] = want;
     const humans = G.players.map((p, i) => (p && !p.cpu) ? i : -1).filter(i => i >= 0);
-    if(G.local || humans.length <= 1){ G.readyBy = [false, false, false, false]; Game.hostStart(); return; }
-    if(G.role === 'host'){ Net.broadcastLobby(); UI.renderLobbyFoot(); Game.tryReadyStart(); }
-    else{ Net.sendHost({t:'readyStart', want:true}); UI.renderLobbyFoot(); }
+    if(want && (G.local || humans.length <= 1)){ G.readyBy = [false, false, false, false]; Game.hostStart(); return; }
+    if(G.role === 'host'){ Net.broadcastLobby(); UI.renderLobbyFoot(); if(want) Game.tryReadyStart(); }
+    else{ Net.sendHost({t:'readyStart', want}); UI.renderLobbyFoot(); }
   },
   onReadyMsg(m, si){
     if(G.role !== 'host') return;
