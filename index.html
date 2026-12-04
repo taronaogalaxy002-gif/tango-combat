@@ -448,6 +448,10 @@ button{font-family:var(--font-sans);}
 .exp-en{font-family:var(--font-heading); font-weight:var(--heading-weight); font-size:1.1rem; color:var(--text-main);}
 .exp-ja{font-size:.76rem; color:var(--text-main); font-weight:600;}
 .exp-rel{display:flex; flex-wrap:wrap; align-items:center; gap:4px; margin-top:3px;}
+.exp-ex{display:flex; flex-wrap:wrap; align-items:baseline; gap:2px 6px; margin-top:4px; text-align:left;}
+.exp-ex .lab{font-size:.62rem; font-weight:800; color:var(--text-sub); flex:0 0 auto;}
+.exp-ex-t{font-size:.8rem; font-weight:700; color:var(--text-main);}
+.exp-ex-j{font-size:.7rem; color:var(--text-sub); font-weight:600;}
 .exp-rel .lab{font-size:.62rem; font-weight:800; color:var(--text-sub);}
 .bd{font-size:.68rem; font-weight:600; padding:1px 8px; border-radius:999px; border:1px solid;}
 .bd.syn{background:var(--badge-syn-bg); border-color:var(--badge-syn-border); color:var(--badge-syn-text);}
@@ -3344,6 +3348,8 @@ function expHtml(e, live){
   if(e.gap) h += `<div class="exp-gap">⏱ ${esc(e.gap)}</div>`;
   if(w.syn) h += `<div class="exp-rel"><span class="lab">= 類義語</span>${w.syn.split(',').map(s => `<span class="bd syn">${esc(s.trim())}</span>`).join('')}</div>`;
   if(w.ant) h += `<div class="exp-rel"><span class="lab">↔ 反対語</span>${w.ant.split(',').map(s => `<span class="bd ant">${esc(s.trim())}</span>`).join('')}</div>`;
+  if(w.ex) h += `<div class="exp-ex"><span class="lab">例文</span><span class="exp-ex-t">${esc(w.ex)}</span>${w.exj ? `<span class="exp-ex-j">${esc(w.exj)}</span>` : ''}</div>`;
+  if(w.etym) h += `<div class="exp-ex"><span class="lab">成り立ち</span><span class="exp-ex-j">${esc(w.etym)}</span></div>`;
   const sec = SEC_OF[w.id], imp = w.imp === '**' ? '重要度 ★★' : w.imp === '*' ? '重要度 ★' : '';
   h += `<div class="exp-loc">${imp ? `<span class="imp">${imp}</span>` : ''}${esc(curBookDef().short)} #${w.id} ・ SECTION ${sec} ${esc(curBookDef().titles[sec - 1] || '')}</div>`;
   return h;
@@ -3557,6 +3563,8 @@ const TIPS_HTML = `
 
 /* ---------------- 更新履歴・遊び方 ---------------- */
 const CHANGELOG = [
+  {v:'2.1', d:'2026-12-04', items:[
+    '「重要古文単語315」の解説に例文（と成り立ち）を表示するようにしました。']},
   {v:'2.1', d:'2026-12-03', items:[
     '対戦が最大4人までできるようになりました（フリー対戦）。陣地モードでは本陣が落ちたプレイヤーは脱落し、最後まで残った人が勝ちです。結果画面に順位が表示されます。',
     'アプリ内ブラウザ（LINEやInstagramなど）で開いたとき、SafariやChromeで開くよう警告が出るようになりました。',
