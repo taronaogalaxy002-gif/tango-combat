@@ -915,6 +915,26 @@ body.ot #screen-game::after{content:''; position:absolute; inset:0; pointer-even
 .dg-band-pct{min-width:3em; text-align:right; font-variant-numeric:tabular-nums;}
 .dg-btn-col{display:flex; flex-direction:column; gap:8px; margin-top:14px;}
 
+/* ---------- 計算モード(電卓式キーパッド) ---------- */
+.g-choices.calc{grid-template-columns:repeat(4,minmax(0,1fr)); grid-auto-rows:42px; gap:6px; min-height:0;}
+.g-choices.calc .calc-ans{grid-column:1 / -1; display:flex; align-items:center; justify-content:center; min-height:0; padding:2px 10px; border:1.5px dashed var(--border); border-radius:10px; background:var(--bg); font-size:1.35rem; font-weight:800; font-variant-numeric:tabular-nums; letter-spacing:.04em; overflow:hidden; white-space:nowrap;}
+.g-choices.calc .calc-ans .ph{font-size:.8rem; font-weight:700; color:var(--text-sub); letter-spacing:0;}
+.g-choices.calc .calc-ans.picked{border-style:solid; border-color:var(--accent);}
+.g-choices.calc .calc-ans.wrong{background:var(--badge-ant-bg); border-color:var(--badge-ant-border); border-style:solid;}
+.g-choices.calc .calc-ans.correct{background:var(--badge-syn-bg); border-color:var(--badge-syn-border); border-style:solid;}
+.calc-key{min-height:0; padding:0; border:1.5px solid var(--border); border-radius:10px; background:var(--bg-elevated); color:var(--text-main); font-size:1.15rem; font-weight:800; font-variant-numeric:tabular-nums; cursor:pointer; touch-action:manipulation;}
+.calc-key:active:not(:disabled){transform:scale(.95);}
+.calc-key.fn{color:var(--accent); font-size:1rem;}
+.calc-key.ok{background:var(--accent); border-color:var(--accent); color:var(--btn-text,#fff); font-size:1rem;}
+.calc-key:disabled{cursor:default; opacity:.55;}
+.g-choices.calc.veil .calc-key, .g-choices.calc.veil .calc-ans{opacity:0; pointer-events:none;}
+.calc-cat{position:absolute; left:10px; bottom:5px; font-size:.6rem; font-weight:800; color:var(--text-sub);}
+body.simple-mode #screen-game .g-choices.calc{grid-template-columns:repeat(4,minmax(0,1fr)); grid-auto-rows:minmax(46px,1fr); gap:7px; align-content:stretch;}
+body.simple-mode #screen-game .g-choices.calc .calc-ans{font-size:1.6rem;}
+:root[data-dev="compact"] .g-choices.calc{grid-auto-rows:36px;}
+@media (max-height:650px){ .g-choices.calc{grid-auto-rows:38px;} }
+@media (max-height:560px){ .g-choices.calc{grid-auto-rows:34px;} .calc-key{font-size:1rem;} }
+
 </style>
 <script>try{var __s=JSON.parse(localStorage.getItem('tb_settings_v1')||'null');if(__s&&__s.skin)document.documentElement.setAttribute('data-skin',__s.skin);}catch(e){}</script>
 </head>
@@ -1215,7 +1235,7 @@ body.ot #screen-game::after{content:''; position:absolute; inset:0; pointer-even
 
 /* ================= CONFIG(得点・戦闘の数値は Sim.BAL に集約) ================= */
 const CONFIG = {
-  VERSION: '2.1',
+  VERSION: '2.2',
   /* 単語データ: GitHub Gist 2つ(前半 / 後半)。順に結合して使う */
   DATA_URLS: [
     'https://gist.githubusercontent.com/taronaogalaxy002-gif/65144621efb78b5625e0075967f78c1d/raw',
@@ -2455,15 +2475,16 @@ const G = {
   result:null, paused:false, hostName:''
 };
 function defaultRules(){
-  const base = {direction:'ja-en', oni:false, listening:false, reveal:CONFIG.QUIZ.revealDelayMs, limit:CONFIG.QUIZ.timeLimitSec, interval:CONFIG.QUIZ.intervalMs,
+  const base = {mode:'word', direction:'ja-en', oni:false, listening:false, reveal:CONFIG.QUIZ.revealDelayMs, limit:CONFIG.QUIZ.timeLimitSec, interval:CONFIG.QUIZ.intervalMs,
           matchMin:CONFIG.MATCH_MIN.def, size:'m', cpuSpeed:CONFIG.CPU.speedDef, cpuLevel:'n', book:'teppeki', sections:Array.from({length:50}, (_, i) => i)};
   return Object.assign(base, typeof loadSavedRules === 'function' ? loadSavedRules() : {});
 }
 const _mapCnt = {};
 function mapCount(sz){ return _mapCnt[sz] || (_mapCnt[sz] = Sim.makeMap(sz).tiles.length); }
 const DIR_LABELS = {'ja-en':'和英(日本語→英語)', 'en-ja':'英和(英語→日本語)', 'mix':'ミックス(毎問ランダム)'};
-const RULE_LABELS = {book:'単語帳', direction:'出題方向', oni:'モード', listening:'リスニング', reveal:'選択肢が出るまでの待ち', limit:'1問の制限時間', interval:'次の問題までの間隔', matchMin:'試合時間', size:'マス目(陣地)の総数', cpuSpeed:'CPUの回答速度', cpuLevel:'CPUの戦略', sections:'出題範囲'};
+const RULE_LABELS = {mode:'出題モード', book:'単語帳', direction:'出題方向', oni:'鬼畜', listening:'リスニング', reveal:'選択肢が出るまでの待ち', limit:'1問の制限時間', interval:'次の問題までの間隔', matchMin:'試合時間', size:'マス目(陣地)の総数', cpuSpeed:'CPUの回答速度', cpuLevel:'CPUの戦略', sections:'出題範囲'};
 function ruleText(key, v){
+  if(key === 'mode') return {word:'単語', calc:'計算', mix:'ミックス(単語と計算が交互)'}[v] || String(v);
   if(key === 'book') return BOOKS[v] ? BOOKS[v].label : String(v);
   if(key === 'direction') return DIR_LABELS[v] || String(v);
   if(key === 'oni') return v ? '鬼畜' : '普通';
@@ -2479,6 +2500,7 @@ function ruleText(key, v){
 }
 function validRule(key, v){
   switch(key){
+    case 'mode': return v === 'word' || v === 'calc' || v === 'mix';
     case 'direction': return v === 'ja-en' || v === 'en-ja' || v === 'mix';
     case 'oni': return typeof v === 'boolean';
     case 'listening': return typeof v === 'boolean';
@@ -3031,7 +3053,85 @@ const Net = {
    クイズ: ホストだけが出題・判定(QE)し、イベントを両画面に流す。両画面は同じイベントで描画(QV)。
    イベント: q(出題) / open(選択肢オープン) / lock(誤答でロック) / res(決着)
    ===================================================================== */
-const QE = {gen:0, timers:[], phase:'idle', cur:null, locked:new Set(), deck:[], ptr:0, n:0, lastId:0, limit:10, paused:false,
+
+/* ===================== 計算モードの問題生成 =====================
+   単語帳アプリの暗算ゲーム/フラッシュ計算の出題を流用し、四則演算を中心に
+   カテゴリを混ぜる。ホストが試合開始時にシードから問題列をまとめて作り、
+   1問ずつ q イベントで全員へ送る(単語モードと同じホスト判定方式)ので、
+   全プレイヤーに必ず同じ問題が出る。答えは res イベントまで送らない。
+   同じシードからは必ず同じ問題列になる(決定性)。 */
+const Calc = (function(){
+  const gcd = (a, b) => b ? gcd(b, a % b) : a;
+  const fracStr = (n, d) => { const g = gcd(Math.abs(n), Math.abs(d)); n /= g; d /= g; return d === 1 ? '' + n : n + '/' + d; };
+  const sgn = n => n >= 0 ? ' + ' + n : ' − ' + (-n);
+  /* 各ジェネレータは (R, pick) を受け取り {cat, q, ans, ansDisp?, calc, hard?} を返す。calc は答え検証用の式(非表示) */
+  const GENS = [
+    /* --- 四則演算 --- */
+    (R, pick) => { const a = R(13, 89), b = R(12, 79); return {cat:'四則演算', q:a + ' + ' + b + ' = ?', ans:a + b, calc:a + '+' + b}; },
+    (R, pick) => { const a = R(23, 99), b = R(12, 88); return {cat:'四則演算', q:a + ' − ' + b + ' = ?', ans:a - b, calc:a + '-' + b}; },
+    (R, pick) => { const a = R(13, 49), b = R(3, 9); return {cat:'四則演算', q:a + ' × ' + b + ' = ?', ans:a * b, calc:a + '*' + b}; },
+    (R, pick) => { const b = R(3, 12), ans = R(4, 19); return {cat:'四則演算', q:(b * ans) + ' ÷ ' + b + ' = ?', ans, calc:(b * ans) + '/' + b}; },
+    (R, pick) => { const a = R(6, 39), b = R(3, 9), c = R(3, 9); return {cat:'四則演算', q:a + ' + ' + b + ' × ' + c + ' = ?', ans:a + b * c, calc:a + '+' + b + '*' + c}; },
+    (R, pick) => { const a = R(15, 49), b = R(3, 14), c = R(3, 8); return {cat:'四則演算', q:'(' + a + ' − ' + b + ') × ' + c + ' = ?', ans:(a - b) * c, calc:'(' + a + '-' + b + ')*' + c}; },
+    (R, pick) => { const a = R(12, 60), b = R(3, 9), c = R(2, 9); return {cat:'四則演算', q:a + ' × ' + b + ' − ' + c + ' × ' + b + ' = ?', ans:(a - c) * b, calc:a + '*' + b + '-' + c + '*' + b, hard:true}; },
+    (R, pick) => { const a = pick([0.25, 0.5, 0.75, 1.5, 2.5, 0.2, 0.4, 0.125]), b = pick([12, 16, 20, 24, 40, 60, 80, 120]); return {cat:'分数・小数', q:a + ' × ' + b + ' = ?', ans:a * b, calc:a + '*' + b}; },
+    (R, pick) => { const a = R(2, 9), b = pick([4, 5, 8, 10, 20, 25]); return {cat:'分数・小数', q:a + '/' + b + ' を小数で表すと ?', ans:a / b, ansDisp:'' + (a / b), calc:a + '/' + b}; },
+    (R, pick) => { let a = R(2, 6), b = R(2, 6); if(a === b) b++; const n = a + b, d = a * b; return {cat:'分数・小数', q:'1/' + a + ' + 1/' + b + ' = ?', ans:n / d, ansDisp:fracStr(n, d), calc:n + '/' + d}; },
+    (R, pick) => { const a = pick([200, 400, 500, 800, 1000, 1200]), p = pick([15, 20, 25, 30, 40, 60, 75]); return {cat:'分数・小数', q:a + ' の ' + p + '% は ?', ans:a * p / 100, calc:a + '*' + p + '/100'}; },
+    /* --- 暗算ゲーム系 --- */
+    (R, pick) => { const a = pick([20, 30, 40, 50, 60, 70, 80, 90, 200, 300, 400, 600]), b = pick([20, 30, 40, 50, 60, 70, 80, 90, 200, 300, 400]); return {cat:'まる桁のかけ算', q:a + ' × ' + b + ' = ?', ans:a * b, calc:a + '*' + b}; },
+    (R, pick) => { const t = pick([[25, 16], [25, 24], [25, 36], [125, 8], [125, 16], [50, 24], [50, 18], [25, 48], [125, 24], [15, 40]]); return {cat:'まる桁のかけ算', q:t[0] + ' × ' + t[1] + ' = ?', ans:t[0] * t[1], calc:t[0] + '*' + t[1]}; },
+    (R, pick) => { const a = pick([99, 98, 101, 102, 999]), b = R(3, 9); return {cat:'まる桁のかけ算', q:a + ' × ' + b + ' = ?', ans:a * b, calc:a + '*' + b}; },
+    (R, pick) => { const a = R(12, 29), b = R(11, 19); return {cat:'2桁×2桁', q:a + ' × ' + b + ' = ?', ans:a * b, calc:a + '*' + b, hard:true}; },
+    (R, pick) => { const a = R(21, 49), b = pick([11, 21, 31]); return {cat:'2桁×2桁', q:a + ' × ' + b + ' = ?', ans:a * b, calc:a + '*' + b}; },
+    (R, pick) => { const n = R(11, 25); return {cat:'平方数・平方根', q:n + '² = ?', ans:n * n, calc:n + '*' + n}; },
+    (R, pick) => { const n = R(12, 30); return {cat:'平方数・平方根', q:'√' + (n * n) + ' = ?', ans:n, calc:'' + n}; },
+    (R, pick) => { const b = pick([2, 3, 5, 6, 7]), c = R(2, 6); return {cat:'平方数・平方根', q:'√' + (b * c * c) + ' ÷ √' + b + ' = ?', ans:c, calc:'' + c}; },
+    (R, pick) => { const a = R(2, 9), b = R(2, 9); return {cat:'因数分解', q:'x² − ' + (a + b) + 'x + ' + (a * b) + ' = (x − □)(x − ' + b + ') の □ は ?', ans:a, calc:'' + a}; },
+    (R, pick) => { const a = R(2, 9), b = R(2, 9); return {cat:'因数分解', q:'x² + ' + (a + b) + 'x + ' + (a * b) + ' = (x + ' + a + ')(x + □) の □ は ?', ans:b, calc:'' + b}; },
+    (R, pick) => { const a = pick([2, 3, 4, 5, 6]), b = R(2, 9); return {cat:'因数分解', q:a + 'x + ' + (a * b) + ' = ' + a + '(x + □) の □ は ?', ans:b, calc:'' + b}; },
+    (R, pick) => { const a = R(-3, 4) || 2, b = R(-5, 6), c = R(-6, 8), rem = a * a + b * a + c; return {cat:'多項式の割り算', q:'(x²' + sgn(b) + 'x' + sgn(c) + ') ÷ (x' + sgn(-a) + ') の余りは ?', ans:rem, calc:'(' + a + ')*(' + a + ')+(' + b + ')*(' + a + ')+(' + c + ')', hard:true}; },
+    (R, pick) => { const t = pick([['log₂ 64', 6], ['log₂ 128', 7], ['log₃ 81', 4], ['log₅ 625', 4], ['log₁₀ 10000', 4], ['log₂ (1/8)', -3], ['log₃ (1/27)', -3], ['log₄ 64', 3], ['log₂ √8', 1.5], ['log₉ 3', 0.5]]); return {cat:'対数・指数', q:t[0] + ' = ?', ans:t[1], ansDisp:(t[1] === 1.5 ? '3/2' : t[1] === 0.5 ? '1/2' : '' + t[1]), calc:'' + t[1], hard:true}; },
+    (R, pick) => { const b = pick([2, 3, 5]); let n = R(3, 6); if(b === 5 && n > 4) n = 4; if(b === 3 && n > 5) n = 5; return {cat:'対数・指数', q:b + '^' + n + ' = ?', ans:Math.pow(b, n), calc:'Math.pow(' + b + ',' + n + ')'}; },
+    (R, pick) => { const a = pick([24, 36, 48, 60, 72, 84, 96]), b = pick([18, 30, 42, 54, 66, 90]); return {cat:'その他', q:a + ' と ' + b + ' の最大公約数は ?', ans:gcd(a, b), calc:'' + gcd(a, b)}; },
+    (R, pick) => { const a = R(1, 9), d = R(2, 7), n = R(6, 15); return {cat:'その他', q:'初項 ' + a + '、公差 ' + d + ' の等差数列の第 ' + n + ' 項は ?', ans:a + (n - 1) * d, calc:a + '+' + (n - 1) + '*' + d}; },
+    (R, pick) => { const a = R(13, 48), b = R(13, 48); return {cat:'その他', q:a + ' + ' + b + ' + ' + (100 - a) + ' = ?', ans:100 + b, calc:a + '+' + b + '+' + (100 - a)}; },
+    (R, pick) => { const t = pick([['sin 30°', 0.5, '1/2'], ['cos 60°', 0.5, '1/2'], ['tan 45°', 1, '1'], ['sin 90°', 1, '1'], ['cos 180°', -1, '-1'], ['tan 60° ÷ tan 30°', 3, '3']]); return {cat:'その他', q:t[0] + ' = ?', ans:t[1], ansDisp:t[2], calc:'' + t[1]}; }
+  ];
+  function makeQueue(seed, count){
+    const rng = Sim.mulberry((seed >>> 0) || 1);
+    const R = (a, b) => a + Math.floor(rng() * (b - a + 1));
+    const pick = arr => arr[Math.floor(rng() * arr.length)];
+    const order = GENS.map((_, i) => i);
+    for(let i = order.length - 1; i > 0; i--){ const j = Math.floor(rng() * (i + 1)); [order[i], order[j]] = [order[j], order[i]]; }
+    const queue = []; let gi = 0, guard = 0, lastQ = '';
+    while(queue.length < (count || 300) && guard++ < (count || 300) * 20){
+      const item = GENS[order[gi % order.length]](R, pick); gi++;
+      if(item.q === lastQ) continue;              // 同じ問題の連続だけ避ける(決定性は保たれる)
+      lastQ = item.q;
+      queue.push({calc:true, cat:item.cat, q:item.q, ans:item.ans,
+                  ansDisp:item.ansDisp || ('' + item.ans), calcExpr:item.calc,
+                  hard:!!item.hard, correctIdx:-1, choices:[]});
+    }
+    return queue;
+  }
+  function parseInput(s){
+    s = String(s == null ? '' : s).replace(/−/g, '-').trim();
+    if(!s) return NaN;
+    const m = s.match(/^(-?\d+(?:\.\d+)?)\/(-?\d+(?:\.\d+)?)$/);
+    if(m){ const d = parseFloat(m[2]); return d === 0 ? NaN : parseFloat(m[1]) / d; }
+    if(/^-?\d+(?:\.\d+)?$/.test(s)) return parseFloat(s);
+    return NaN;
+  }
+  function isCorrect(input, ans){
+    const v = parseInput(input);
+    return isFinite(v) && Math.abs(v - ans) <= Math.max(1e-9, Math.abs(ans) * 1e-9);
+  }
+  return {GENS, makeQueue, parseInput, isCorrect};
+})();
+window.__calc = Calc;
+
+const QE = {gen:0, timers:[], phase:'idle', cur:null, locked:new Set(), deck:[], ptr:0, n:0, lastId:0, limit:10, paused:false, calcQueue:[], calcPtr:0, calcSeed:0,
             stat:Array.from({length:4}, () => ({won:0, ng:0, maxCombo:0}))};
 
 function qeLater(ms, fn){ const g = QE.gen; QE.timers.push(setTimeout(() => { if(g === QE.gen && !QE.paused) fn(); }, ms)); }
@@ -3057,9 +3157,14 @@ function qeDraw(){
 }
 function qeStart(){
   let pool = [];
-  G.rules.sections.slice().sort((a, b) => a - b).forEach(i => { const sc = SECTIONS[i]; if(sc) pool = pool.concat(wordData.slice(sc.startIdx, sc.endIdx + 1)); });
+  if(G.rules.mode !== 'calc')
+    G.rules.sections.slice().sort((a, b) => a - b).forEach(i => { const sc = SECTIONS[i]; if(sc) pool = pool.concat(wordData.slice(sc.startIdx, sc.endIdx + 1)); });
   qeClear(); QE.gen++; QE.paused = false;
   QE.deck = shuffle(pool); QE.ptr = 0; QE.n = 0; QE.lastId = 0; QE.phase = 'idle';
+  /* 計算モード/ミックス: シードから問題列を先に作る(ホストだけが持ち、qイベントで全員へ同じ問題を送る) */
+  QE.calcSeed = (Math.random() * 4294967296) >>> 0;
+  QE.calcQueue = G.rules.mode === 'word' ? [] : Calc.makeQueue(QE.calcSeed, 300);
+  QE.calcPtr = 0;
   QE.stat = Array.from({length:4}, () => ({won:0, ng:0, maxCombo:0}));
   qeNext();
 }
@@ -3069,9 +3174,17 @@ function qeResume(){ QE.paused = false; if(QE.phase === 'veil' || QE.phase === '
 function qeNext(){
   qeClear(); QE.gen++;
   if(!G.S || G.S.winner !== -2) return;
-  const q = makeQuestion(qeDraw(), G.rules.direction), pc = qePace();
+  const pc = qePace();
+  /* ミックスは単語と計算を交互に出す(奇数問目=計算) */
+  const isCalc = G.rules.mode === 'calc' || (G.rules.mode === 'mix' && (QE.n + 1) % 2 === 1);
+  let q;
+  if(isCalc){
+    if(QE.calcPtr >= QE.calcQueue.length){ QE.calcQueue = QE.calcQueue.concat(Calc.makeQueue((QE.calcSeed + QE.calcQueue.length) >>> 0, 300)); }
+    q = QE.calcQueue[QE.calcPtr++];
+  }else q = makeQuestion(qeDraw(), G.rules.direction);
   QE.cur = q; QE.n++; QE.locked.clear(); QE.phase = 'veil'; QE.limit = pc.limit;
-  qeEmit({t:'q', n:QE.n, w:q.word.id, ch:q.choices.map(c => c.none ? -1 : c.w.id), rv:pc.reveal, lim:pc.limit, hard:q.hard ? 1 : 0, ot:pc.ot ? 1 : 0, d:q.dir === 'ja-en' ? 0 : 1});
+  if(q.calc) qeEmit({t:'q', mode:'calc', n:QE.n, cq:q.q, cat:q.cat, rv:pc.reveal, lim:pc.limit, hard:q.hard ? 1 : 0, ot:pc.ot ? 1 : 0});
+  else qeEmit({t:'q', mode:'word', n:QE.n, w:q.word.id, ch:q.choices.map(c => c.none ? -1 : c.w.id), rv:pc.reveal, lim:pc.limit, hard:q.hard ? 1 : 0, ot:pc.ot ? 1 : 0, d:q.dir === 'ja-en' ? 0 : 1});
   qeLater(pc.reveal, qeOpen);
 }
 function qeOpen(){
@@ -3081,10 +3194,16 @@ function qeOpen(){
   CPU.scheduleAnswer();
 }
 function qeAnswer(p, n, idx, answerMs){
-  if(QE.phase !== 'answer' || n !== QE.n || QE.locked.has(p) || !(idx >= 0 && idx < 6)) return;
+  if(QE.phase !== 'answer' || n !== QE.n || QE.locked.has(p)) return;
+  if(!QE.cur.calc && !(idx >= 0 && idx < 6)) return;
   if(G.S && G.S.elim[p]) return;
   const spent = clamp(Number.isFinite(Number(answerMs)) ? Number(answerMs) : Date.now() - QE.t0, 0, QE.limit * 1000);
-  if(idx === QE.cur.correctIdx){ qeResolve({type:'win', p, ms:spent}); return; }
+  if(QE.cur.calc){
+    const input = String(idx == null ? '' : idx).slice(0, 24);
+    if(!isFinite(Calc.parseInput(input))) return;   // 空・不正な入力はミスにしない
+    if(Calc.isCorrect(input, QE.cur.ans)){ qeResolve({type:'win', p, ms:spent}); return; }
+    idx = input;
+  }else if(idx === QE.cur.correctIdx){ qeResolve({type:'win', p, ms:spent}); return; }
   QE.locked.add(p); G.S.combo[p] = 0; QE.stat[p].ng++;
   qeEmit({t:'lock', n, p, i:idx, ms:Math.round(spent)});
   const ans = G.S ? G.S.active.filter(q => !G.S.elim[q]) : [0, 1];
@@ -3101,7 +3220,7 @@ function qeResolve(res){
     g = Sim.calcPoints(q.hard, S.combo[p], tr); S.pts[p] += g;
     QE.stat[p].won++; if(S.combo[p] > QE.stat[p].maxCombo) QE.stat[p].maxCombo = S.combo[p];
   }
-  qeEmit({t:'res', n:QE.n, ty:res.type, p:res.p === undefined ? -1 : res.p, ci:q.correctIdx, g, tr:tr ? 1 : 0, ms:Math.round(res.ms || 0)});
+  qeEmit({t:'res', n:QE.n, ty:res.type, p:res.p === undefined ? -1 : res.p, ci:q.correctIdx, ans:q.calc ? q.ansDisp : undefined, g, tr:tr ? 1 : 0, ms:Math.round(res.ms || 0)});
   qeLater(qePace().interval, qeNext);
 }
 
@@ -3149,13 +3268,13 @@ const SimpleStats = {
 };
 
 /* ===================== 両画面共通の表示(QV) ===================== */
-const QZ = {n:0, phase:'idle', q:null, t0:0, limit:10, sent:false, locked:false, history:[], answered:0, myWrong:false, listening:false, oni:false, view:0, myMs:null, oppMs:null, msMap:{}, missBy:[], elimMe:false, gapShown:false};
+const QZ = {n:0, phase:'idle', q:null, t0:0, limit:10, sent:false, locked:false, history:[], answered:0, myWrong:false, listening:false, oni:false, view:0, myMs:null, oppMs:null, msMap:{}, missBy:[], elimMe:false, gapShown:false, calcInput:''};
 const QV = {
   reset(){
     QZ.n = 0; QZ.phase = 'idle'; QZ.q = null; QZ.sent = false; QZ.locked = false; QZ.history = []; QZ.answered = 0;
     SimpleStats.reset();
     const exp = $('exp'); exp.dataset.state = 'prev'; exp.innerHTML = '<div class="empty">直前の問題の解説がここに表示されます。</div>';
-    $('choices').innerHTML = ''; $('qBox').innerHTML = ''; QV.resetBar();
+    $('choices').innerHTML = ''; $('choices').classList.remove('calc', 'veil', 'resolved'); $('qBox').innerHTML = ''; QV.resetBar(); QZ.calcInput = '';
     QZ.myWrong = false; QZ.listening = false; QZ.oni = false; QZ.view = 0; QV.hideExpPop();
     QZ.msMap = {}; QZ.missBy = []; QZ.elimMe = false;
     QZ.gapShown = false; const gb = $('gapBar'); if(gb) gb.hidden = true;
@@ -3163,6 +3282,17 @@ const QV = {
   on(ev){
     switch(ev.t){
       case 'q': {
+        if(ev.mode === 'calc'){
+          QZ.q = {calc:true, q:String(ev.cq || ''), cat:String(ev.cat || '計算'), hard:!!ev.hard, choices:[], ci:-1, ansDisp:null};
+          QZ.listening = false; QZ.oni = false; QZ.view = 0; QZ.calcInput = '';
+          QZ.n = ev.n; QZ.phase = 'veil'; QZ.sent = false; QZ.locked = false; QZ.limit = ev.lim; QZ.myMs = null; QZ.oppMs = null; QZ.msMap = {}; QZ.missBy = [];
+          QV.resetBar(); QV.renderQuestion(QZ.q);
+          $('exp').dataset.state = 'prev';
+          $('oppState').textContent = '';
+          QZ.myWrong = false; QZ.oppWrong = false; QV.hideExpPop();
+          QZ.gapShown = false; $('gapBar').hidden = true;
+          break;
+        }
         const word = wordData[ev.w - 1], dir = ev.d === 1 ? 'en-ja' : 'ja-en';   // 方向は出題ごとにホストが決める(ミックス対応)
         const aField = dir === 'ja-en' ? 'en' : 'ja', qField = dir === 'ja-en' ? 'ja' : 'en';
         QZ.q = {word, dir, aField, qField, hard:!!ev.hard, choices:ev.ch.map(id => id < 0 ? {none:true, w:null} : {none:false, w:wordData[id - 1]}), ci:-1};
@@ -3180,6 +3310,7 @@ const QV = {
         if(ev.n !== QZ.n) return;
         QZ.phase = 'answer'; QZ.t0 = performance.now(); QZ.limit = ev.lim;
         document.querySelectorAll('#choices .g-choice').forEach(b => b.classList.remove('veil'));
+        $('choices').classList.remove('veil');
         QV.startBar(ev.lim);
         if(QZ.listening && QZ.q) speakEn(QZ.q.word.en);
         if(QZ.oni) QV.oniShow(QZ.view);
@@ -3189,6 +3320,19 @@ const QV = {
         QZ.msMap[ev.p] = ev.ms; if(!QZ.missBy.includes(ev.p)) QZ.missBy.push(ev.p);
         if(ev.p === G.me) QZ.myMs = ev.ms; else if(QZ.oppMs == null || ev.ms < QZ.oppMs) QZ.oppMs = ev.ms;
         SimpleStats.record(ev.p, false, ev.ms, QZ.limit);
+        if(QZ.q && QZ.q.calc){
+          if(ev.p === G.me){
+            QZ.locked = true; QZ.myWrong = true;
+            const a = $('calcAns'); if(a) a.classList.add('wrong');
+            document.querySelectorAll('#choices .calc-key').forEach(x => { x.disabled = true; });
+            Snd.play('wrong'); vib([60]);
+          }else{
+            QZ.oppWrong = true;
+            $('oppState').textContent = ((G.players[ev.p] && G.players[ev.p].name) || '相手') + 'がミス';
+          }
+          QV.checkGap();
+          break;
+        }
         if(ev.p === G.me){
           QZ.locked = true; QZ.myWrong = true;
           const b = $('choices').children[ev.i];
@@ -3205,6 +3349,34 @@ const QV = {
         if(ev.n !== QZ.n || !QZ.q) return;
         QZ.phase = 'resolved'; QV.freezeBar();
         const q = QZ.q; q.ci = ev.ci;
+        if(q.calc){
+          q.ansDisp = ev.ans;
+          if(ev.ty === 'win' && ev.p >= 0 && ev.p < 4) SimpleStats.record(ev.p, true, ev.ms, QZ.limit);
+          const box = $('choices'); box.classList.add('resolved'); box.classList.remove('veil');
+          document.querySelectorAll('#choices .calc-key').forEach(x => { x.disabled = true; });
+          const a = $('calcAns');
+          if(a){ a.classList.remove('picked', 'wrong'); a.classList.add(ev.ty === 'win' && ev.p === G.me ? 'correct' : 'wrong'); a.textContent = '答え ' + (ev.ans == null ? '' : ev.ans); }
+          let result = ev.ty === 'win' ? (ev.p === G.me ? 'me' : 'opp') : ev.ty === 'timeout' ? 'timeout' : 'wrong';
+          const entry = {n:ev.n, calc:true, cq:q.q, cat:q.cat, ansDisp:ev.ans, word:null, isNone:false, hard:q.hard, result, gained:ev.g, trail:!!ev.tr, myMiss:!!QZ.myWrong, oppMiss:!!QZ.oppWrong, winner:ev.ty === 'win' ? ev.p : -1, winnerName:ev.ty === 'win' ? ((G.players[ev.p] && G.players[ev.p].name) || '相手') : '', missBy:QZ.missBy.slice()};
+          if(ev.ty === 'win' && ev.p >= 0 && ev.p < 4){ QZ.msMap[ev.p] = ev.ms; if(ev.p === G.me) QZ.myMs = ev.ms; else QZ.oppMs = ev.ms; }
+          QV.checkGap();
+          if(result === 'opp' && QZ.oppMs != null){
+            const oSec = (QZ.oppMs / 1000).toFixed(2), wn = entry.winnerName || '相手';
+            entry.gap = QZ.myMs != null
+              ? `回答タイム あなた ${(QZ.myMs / 1000).toFixed(2)}秒 / ${wn} ${oSec}秒（差 ${(Math.abs(QZ.myMs - QZ.oppMs) / 1000).toFixed(2)}秒）`
+              : `${wn}は ${oSec}秒で正解（あなたは未回答）`;
+            if(Settings.v.simple && QZ.myMs != null && QZ.myMs > QZ.oppMs)
+              entry.margin = ((QZ.myMs - QZ.oppMs) / 1000).toFixed(2);
+          }
+          QZ.history.unshift(entry); if(QZ.history.length > CONFIG.HISTORY_MAX) QZ.history.pop();
+          QZ.answered++;
+          const exp = $('exp'); exp.dataset.state = 'cur'; exp.innerHTML = expHtml(entry, true); exp.scrollTop = 0;
+          QV.showExpPop(entry);
+          if(result === 'me'){ HUD.pop(ev.g); Snd.play('correct'); vib([25]); }
+          else if(result === 'opp'){ Snd.play('tick'); }
+          $('oppState').textContent = '';
+          break;
+        }
         if(ev.ty === 'win' && ev.p >= 0 && ev.p < 4) SimpleStats.record(ev.p, true, ev.ms, QZ.limit);
         const isNone = ev.ci === 5;
         const box = $('choices'); box.classList.add('resolved');
@@ -3236,6 +3408,7 @@ const QV = {
   },
   /* 自分の回答。ホストは直接判定、ゲストはホストへ送る(見た目はすぐ反応) */
   tap(idx){
+    if(QZ.q && QZ.q.calc) return;
     if(QZ.phase !== 'answer' || QZ.locked || QZ.sent) return;
     if(QZ.elimMe) return;
     if(G.role === 'host' && G.S && G.S.elim[G.me]) return;
@@ -3245,6 +3418,36 @@ const QV = {
     const spent = Math.round(clamp(performance.now() - QZ.t0, 0, QZ.limit * 1000));
     if(G.role === 'host') qeAnswer(G.me, QZ.n, idx, spent); else Net.sendHost({t:'ans', n:QZ.n, i:idx, ms:spent});
     QV.showTapExp(idx);
+  },
+  /* 計算モードのキーパッド入力。決定でホストへ答え文字列を送る(単語の ans と同じ経路) */
+  calcKey(k){
+    if(!QZ.q || !QZ.q.calc || QZ.phase !== 'answer' || QZ.locked || QZ.sent) return;
+    if(QZ.elimMe) return;
+    if(G.role === 'host' && G.S && G.S.elim[G.me]) return;
+    let v = QZ.calcInput;
+    if(k === 'ok'){
+      if(!isFinite(Calc.parseInput(v))){ const a = $('calcAns'); if(a){ a.classList.remove('wrong'); void a.offsetWidth; a.classList.add('wrong'); setTimeout(() => { if(QZ.phase === 'answer' && !QZ.locked) a.classList.remove('wrong'); }, 350); } return; }
+      QZ.sent = true;
+      if(QZ.myMs == null) QZ.myMs = Math.max(0, Math.round(performance.now() - QZ.t0));
+      const a = $('calcAns'); if(a) a.classList.add('picked');
+      const spent = Math.round(clamp(performance.now() - QZ.t0, 0, QZ.limit * 1000));
+      if(G.role === 'host') qeAnswer(G.me, QZ.n, v, spent); else Net.sendHost({t:'ans', n:QZ.n, i:v, ms:spent});
+      return;
+    }
+    if(k === 'bs') v = v.slice(0, -1);
+    else if(k === 'clr') v = '';
+    else if(k === '−'){ if(v === '') v = '−'; else if(v === '−') v = ''; else if(v.endsWith('/')) v += '−'; }
+    else if(k === '/'){ if(v && !v.includes('/') && !v.endsWith('−') && !v.endsWith('.')) v += '/'; }
+    else if(k === '.'){ const seg = v.split('/').pop(); if(!seg.includes('.')) v += (seg === '' || seg === '−') ? '0.' : '.'; }
+    else if(/^[0-9]$/.test(k)){ if(v.replace(/[^0-9]/g, '').length < 12) v += k; }
+    else return;
+    QZ.calcInput = v.slice(0, 16);
+    QV.paintCalc();
+  },
+  paintCalc(){
+    const a = $('calcAns'); if(!a) return;
+    if(QZ.calcInput) a.textContent = QZ.calcInput;
+    else a.innerHTML = '<span class="ph">答えを入力して「決定」</span>';
   },
   /* 押した瞬間に解説を出す(結果の確定を待たない)。確定が来たら res 側が内容を更新する */
   showTapExp(idx){
@@ -3270,13 +3473,30 @@ const QV = {
     while(t.scrollHeight > t.clientHeight + 1 && fs > 10 && g++ < 40){ fs -= 0.5; t.style.fontSize = fs + 'px'; }
   },
   renderQuestion(q){
+    if(q.calc){
+      const box = $('qBox');
+      box.className = 'g-q qen ' + QV.qSize(q.q, 'en') + (q.hard ? ' hard' : '');
+      box.innerHTML = (q.hard ? `<span class="ribbon">★ 難問 ×${Sim.BAL.score.hardMul}</span>` : '')
+        + `<span class="g-q-text">${esc(q.q)}</span><span class="calc-cat">🧮 ${esc(q.cat)}</span><span class="q-no">${QZ.n}問目</span>`;
+      QV.fitQ();
+      const cb = $('choices');
+      cb.classList.remove('resolved', 'oni'); cb.classList.add('calc', 'veil');
+      const keys = ['7', '8', '9', 'bs', '4', '5', '6', '−', '1', '2', '3', '/', 'clr', '0', '.', 'ok'];
+      cb.innerHTML = '<div class="calc-ans" id="calcAns"><span class="ph">答えを入力して「決定」</span></div>'
+        + keys.map(k => k === 'ok'
+          ? '<button type="button" class="calc-key ok" data-act="calc-key" data-fast="1" data-k="ok">決定</button>'
+          : k === 'bs' ? '<button type="button" class="calc-key fn" data-act="calc-key" data-fast="1" data-k="bs" aria-label="1文字消す">⌫</button>'
+          : k === 'clr' ? '<button type="button" class="calc-key fn" data-act="calc-key" data-fast="1" data-k="clr">C</button>'
+          : `<button type="button" class="calc-key${'−/.'.includes(k) ? ' fn' : ''}" data-act="calc-key" data-fast="1" data-k="${k}">${k}</button>`).join('');
+      return;
+    }
     const text = q.word[q.qField], box = $('qBox');
     box.className = 'g-q ' + (q.qField === 'en' ? 'qen' : 'qja') + ' ' + QV.qSize(text, q.qField) + (q.hard ? ' hard' : '');
     box.innerHTML = (q.hard ? `<span class="ribbon">★ 難単語 ×${Sim.BAL.score.hardMul}</span>` : '') + (QZ.listening
       ? `<span class="g-q-text">🔊 リスニング</span><button type="button" class="q-replay" data-act="replay">🔊 もう一度聞く</button><span class="q-no">${QZ.n}問目</span>`
       : `<span class="g-q-text">${esc(text)}</span><span class="q-no">${QZ.n}問目</span>`);
     QV.fitQ();
-    const cb = $('choices'); cb.classList.remove('resolved');
+    const cb = $('choices'); cb.classList.remove('resolved', 'calc', 'veil');
     cb.classList.toggle('oni', !!QZ.oni);
     cb.innerHTML = q.choices.map((c, i) => c.none
       ? `<button type="button" class="g-choice none veil${QZ.oni && i === 0 ? ' cur' : ''}" data-act="choose" data-fast="1" data-i="${i}"><span class="n">×</span><span class="t"><span class="m">この中にない</span></span></button>`
@@ -3341,9 +3561,15 @@ function expHtml(e, live){
   else if(e.result === 'opp') parts.push(`<span class="chip ng">${esc(e.winnerName || '相手')}さんが先に正解${e.margin ? `（${e.margin}秒差）` : ''}</span>`);
   else if(e.result === 'timeout') parts.push('<span class="chip ng">時間切れ</span>');
   else parts.push('<span class="chip ng">全員ミス</span>');
-  if(e.hard) parts.push(`<span class="chip hard">★ 難単語 ×${Sim.BAL.score.hardMul}</span>`);
+  if(e.hard) parts.push(`<span class="chip hard">★ ${e.calc ? '難問' : '難単語'} ×${Sim.BAL.score.hardMul}</span>`);
   if(e.isNone) parts.push('<span class="chip ng">選択肢に正解なし</span>');
   let h = `<div class="head">${parts.join('')}</div>`;
+  if(e.calc){
+    h += `<div class="exp-main"><span class="exp-en">${esc(e.cq)}</span><span class="exp-ja">答え ${esc(e.ansDisp == null ? '' : e.ansDisp)}</span></div>`;
+    if(e.gap) h += `<div class="exp-gap">⏱ ${esc(e.gap)}</div>`;
+    h += `<div class="exp-loc">🧮 計算・${esc(e.cat || '')}</div>`;
+    return h;
+  }
   h += `<div class="exp-main"><span class="exp-en">${esc(w.en)}</span><span class="exp-ja">${esc(w.ja)}</span></div>`;
   if(e.gap) h += `<div class="exp-gap">⏱ ${esc(e.gap)}</div>`;
   if(w.syn) h += `<div class="exp-rel"><span class="lab">= 類義語</span>${w.syn.split(',').map(s => `<span class="bd syn">${esc(s.trim())}</span>`).join('')}</div>`;
@@ -3359,7 +3585,8 @@ function renderHistory(){
   if(!QZ.history.length){ list.innerHTML = '<div class="h-empty">まだ履歴がありません。</div>'; return; }
   list.innerHTML = QZ.history.map(e => {
     const r = e.result === 'me' ? `<span class="r ok">○ +${e.gained}</span>` : e.result === 'opp' ? `<span class="r ng">${esc(e.winnerName || '相手')}</span>` : e.result === 'timeout' ? '<span class="r ng">時間切れ</span>' : '<span class="r ng">×</span>';
-    return `<div class="h-item" data-act="hist-item"><div class="h-row"><span class="no">${e.n}</span><span class="w">${e.hard ? '★ ' : ''}${esc(e.word.en)} ／ ${esc(e.word.ja)}</span>${r}</div><div class="h-detail">${expHtml(e, false)}</div></div>`;
+    const label = e.calc ? '🧮 ' + esc(e.cq) + ' ＝ ' + esc(e.ansDisp == null ? '' : e.ansDisp) : esc(e.word.en) + ' ／ ' + esc(e.word.ja);
+    return `<div class="h-item" data-act="hist-item"><div class="h-row"><span class="no">${e.n}</span><span class="w">${e.hard ? '★ ' : ''}${label}</span>${r}</div><div class="h-detail">${expHtml(e, false)}</div></div>`;
   }).join('');
 }
 
@@ -3563,6 +3790,8 @@ const TIPS_HTML = `
 
 /* ---------------- 更新履歴・遊び方 ---------------- */
 const CHANGELOG = [
+  {v:'2.2', d:'2026-12-13', items:[
+    '出題モードに「🧮 計算」と「🔀 ミックス」を追加しました。ロビーのルールで選べます。計算は四則演算・暗算・フラッシュ計算系の問題を電卓式キーで答える対戦で、ミックスは単語と計算が交互に出ます。CPU対戦・ひとり対戦でも遊べます。']},
   {v:'2.1', d:'2026-12-04', items:[
     '「重要古文単語315」の解説に例文（と成り立ち）を表示するようにしました。']},
   {v:'2.1', d:'2026-12-03', items:[
@@ -3662,6 +3891,7 @@ const CHANGELOG = [
 const HOWTO = [
   ['勝ち方', '相手の本陣の防御力を0にすれば勝ち。時間切れなら陣地の点数(要所は3倍)で判定します。試合時間は3〜10分、同点なら延長戦1分。'],
   ['クイズ', '問題が出て少し待つと6択(5語+「この中にない」)が出ます。先に正解した人だけ得点。ミスするとその問題はロックされ、連続正解もリセット。'],
+  ['計算モード', 'ロビーの「出題モード」で「🧮 計算」を選ぶと、四則演算・暗算・フラッシュ計算系の問題が出ます。電卓式キーで答えを入力して「決定」。分数は 5/6、小数は 0.5、負の数は −3 のように打てます。「🔀 ミックス」は単語と計算が交互に出ます。★難問は得点2倍です。'],
   ['ポイント', '得点 = 基本点 × 難易度(★難単語は2倍)× 連続正解ボーナス。差をつけられている側は追い上げボーナスが付きます。'],
   ['武器', '右のショップで買うとストックに入り、コンピューターが自動で出撃します。武器は4種類で、質の違いはありません。ミサイル(35)は攻撃専用で、届くのは自陣から隣接3マス先まで。戦車(28)は遅いが守りに強く、隣接する敵を攻撃。偵察機(28)は無所属マスを占領、戦闘機(35)はどこへでも飛んで敵マスを奪えます。同じ武器は1回出撃すると少し待たないと次が出ません(ショップに残り秒数が出ます)。'],
   ['操作', '左のバーで「侵略」⇔「防御」の比率を調整。敵の陣地をタップで攻撃優先、自分の陣地をタップで防御優先(光ります)。もう一度タップで解除。指定は攻め・守りそれぞれ最大3つまで。4つ目を選ぶと、いちばん古い指定が自動で外れます。'],
@@ -3694,7 +3924,7 @@ const CPU = (function(){
       const base = R.cpuSpeed * (pc.limit / R.limit);            // 延長戦は制限時間が縮む分、CPUも速くなる
       const delay = Math.max(0.35, base * rnd(0.75, 1.25));
       if(delay >= pc.limit) continue;                            // 制限時間より遅い → 答えない(人間が取る/時間切れ)
-      const n = QE.n, idx = QE.cur.correctIdx;
+      const n = QE.n, idx = QE.cur.calc ? QE.cur.ansDisp : QE.cur.correctIdx;
       qeLater(Math.round(delay * 1000), () => qeAnswer(P, n, idx, Date.now() - QE.t0));
     }
   }
@@ -3847,8 +4077,10 @@ const Game = {
     if(P.filter(p => p && (p.online || p.cpu)).length < 2){ UI.toast('相手が入室していません'); return; }
     const used = new Set(P.filter(p => p && p.color).map(p => p.color));
     for(const p of P){ if(p && !p.color){ p.color = COLOR_KEYS.find(c => !used.has(c)) || 'red'; used.add(p.color); } }
-    try{ await setBook(G.rules.book || 'teppeki'); }
-    catch(e){ UI.toast('単語データを読み込めませんでした'); return; }
+    if(G.rules.mode !== 'calc'){
+      try{ await setBook(G.rules.book || 'teppeki'); }
+      catch(e){ UI.toast('単語データを読み込めませんでした'); return; }
+    }
     const R = G.rules;
     G.matchSlots = Game.activeSlots();
     G.S = Sim.create({size:R.size, matchSec:R.matchMin * 60, simpleJudge:Settings.v.simple ? 1 : 0, active:G.matchSlots});
@@ -3996,7 +4228,7 @@ const Game = {
         for(const i of (e.missBy || [])) tags.push(nm(i) + '：ミス');
         if(!tags.length) tags.push('全員ミス');
       }
-      Net.sysChat(('Q' + e.n + ' ' + e.word.en + '＝' + e.word.ja + '（' + tags.join('、') + '）').slice(0, 120));
+      Net.sysChat(('Q' + e.n + ' ' + (e.calc ? '🧮' + e.cq + '＝' + (e.ansDisp == null ? '' : e.ansDisp) : e.word.en + '＝' + e.word.ja) + '（' + tags.join('、') + '）').slice(0, 120));
     }
   },
   onEnd(res){
@@ -4579,17 +4811,20 @@ const UI = {
       <p class="hint">ふつう=気まぐれに武器を買う / つよい=盤面を見て、買う物・比率・攻め守りの指定を選ぶ</p>
     </div>` : ''}
     <div class="panel"><h2 class="panel-title">ルール<small>どちらも変更できます</small></h2>
+      <div class="row-label">出題モード</div>
+      ${seg('qmode', [{v:'word', t:'📚 単語'}, {v:'calc', t:'🧮 計算'}, {v:'mix', t:'🔀 ミックス'}], R.mode || 'word')}
+      <p class="hint">計算：四則演算・暗算・フラッシュ計算系の問題を電卓式キーで答えます（分数は 5/6、小数は 0.5、負の数は −3 のように入力）。ミックスは単語と計算が交互に出ます。計算だけのときは単語帳・出題方向・出題範囲の設定は使いません。</p>
       <div class="row-label">単語帳</div>
       ${seg('book', [{v:'teppeki', t:'鉄壁'}, {v:'target', t:'ターゲット1900'}, {v:'target1200', t:'ターゲット1200'}, {v:'target1000', t:'ターゲット1000'}, {v:'kobun315', t:'重要古文単語315'}, {v:'ex', t:'単熟語EX'}], R.book || 'teppeki')}
       <div class="row-label">出題方向</div>
       ${seg('dir', [{v:'ja-en', t:'和英'}, {v:'en-ja', t:'英和'}, {v:'mix', t:'ミックス'}], R.direction)}
-      <div class="row-label">モード</div>
+      <div class="row-label">鬼畜モード(単語のみ)</div>
       ${seg('oni', [{v:'off', t:'普通'}, {v:'on', t:'鬼畜'}], R.oni ? 'on' : 'off')}
       <p class="hint">鬼畜：選択肢が1つずつカードのように表示されます。「次へ」で進めますが、前に戻ることはできません。</p>
       <div class="row-label">リスニング</div>
       ${seg('listen', [{v:'off', t:'オフ'}, {v:'on', t:'オン'}], R.listening ? 'on' : 'off')}
       <p class="hint">オンにすると、英和の問題(ミックスのときは英和になった問題だけ)で問題文が表示されず、音声だけで答えます。</p>
-      ${stepper('reveal', '選択肢が出るまでの待ち', 0, 3000, 500)}
+      ${stepper('reveal', '回答できるようになるまでの待ち', 0, 3000, 500)}
       ${stepper('limit', '1問の制限時間', 3, 30, 1)}
       ${stepper('interval', '次の問題までの間隔', 500, 5000, 500)}
       ${stepper('matchMin', '試合時間', CONFIG.MATCH_MIN.min, CONFIG.MATCH_MIN.max, 1)}
@@ -4927,6 +5162,8 @@ function handleAct(el){
     case 'ready': UI.wantReady(); break;
     case 'buy': Game.buy(Number(d.k)); break;
     case 'choose': QV.tap(Number(d.i)); break;
+    case 'qmode': Net.changeRule('mode', d.v); break;
+    case 'calc-key': QV.calcKey(d.k); break;
     case 'pin': UI.sendPin(Number(d.i)); break;
     case 'hist-open': renderHistory(); UI.openModal('mHist'); break;
     case 'hist-close': UI.closeModal('mHist'); break;
@@ -4972,7 +5209,15 @@ function handleAct(el){
       if(e.target.id === 'nameInput'){ UI.saveName(); e.preventDefault(); return; }
     }
     if(G.phase === 'game' && QZ.phase === 'answer' && $('screen-game').classList.contains('active') && !(e.target && e.target.tagName === 'INPUT')){
-      const n = Number(e.key); if(n >= 1 && n <= 6) QV.tap(n - 1);
+      if(QZ.q && QZ.q.calc){
+        if(/^[0-9.]$/.test(e.key) || e.key === '/') QV.calcKey(e.key);
+        else if(e.key === '-') QV.calcKey('−');
+        else if(e.key === 'Backspace'){ QV.calcKey('bs'); e.preventDefault(); }
+        else if(e.key === 'Enter') QV.calcKey('ok');
+        else if(e.key === 'Escape') QV.calcKey('clr');
+      }else{
+        const n = Number(e.key); if(n >= 1 && n <= 6) QV.tap(n - 1);
+      }
     }
   });
   document.addEventListener('input', e => {
@@ -5227,7 +5472,7 @@ async function init(){
   if(!tourDone('home')) setTimeout(() => { if(G.phase === 'home' && !UI.anyModal()) Tour.run(Tour.homeSteps(), {key:'home'}); }, 700);
 }
 /* 動作確認用(画面には出ない) */
-window.__TB = {G, GM, Game, Net, UI, Sim, Draw, QE, QZ, Settings, Dev, CONFIG, Tour, get wordData(){ return wordData; }, get SECTIONS(){ return SECTIONS; }, get dataInfo(){ return dataInfo; }};
+window.__TB = {G, GM, Game, Net, UI, Sim, Draw, QE, QZ, QV, Calc, Settings, Dev, CONFIG, Tour, get wordData(){ return wordData; }, get SECTIONS(){ return SECTIONS; }, get dataInfo(){ return dataInfo; }};
 init();
 
 </script>
