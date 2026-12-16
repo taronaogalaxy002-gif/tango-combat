@@ -985,6 +985,44 @@ body.ot #screen-game{background:var(--bg);}
 .msg.sys{text-align:left;}
 /* 5: 強弱は濃淡で (補助文字の彩度を落とす) */
 :root, :root[data-skin="teppeki"]{--text-sub:#a89f92;}
+/* はみ出し対策: 横はみ出しゼロ・スクロールは可能だが主要画面は収める (2026-12-16) */
+html,body{overflow-x:hidden;}
+.screen{padding:12px 16px calc(12px + env(safe-area-inset-bottom)); overflow-x:hidden;}
+#screen-home .app-header{padding:12px 16px 10px; margin-bottom:8px;}
+#screen-home .app-header h1{font-size:1.35rem; padding-bottom:0; margin:0 0 2px;}
+#screen-home .app-header .subtitle{margin-top:2px; font-size:.82rem;}
+.panel{padding:12px; margin-bottom:8px;}
+.panel-title{margin:0 0 6px;}
+.panel-title-row{margin-bottom:6px;}
+.xlink-btn{margin:0 0 8px; padding:10px 12px;}
+.solo-btn{padding:9px 12px;}
+.hint{margin-top:4px;}
+.data-status{margin-top:4px;}
+.ver-row{margin-top:6px;}
+.home-top{margin-bottom:8px;}
+@media (max-height:800px){
+  .screen{padding-top:8px; padding-bottom:calc(8px + env(safe-area-inset-bottom));}
+  #screen-home .app-header{padding:8px 12px;}
+  #screen-home .app-header h1{font-size:1.2rem;}
+  #screen-home .app-header .subtitle{font-size:.76rem;}
+  .panel{padding:8px 12px; margin-bottom:6px;}
+  .primary-btn{height:36px;}
+  .solo-btn{padding:7px 12px; margin-top:6px;}
+  .xlink-btn{padding:8px 12px; margin-bottom:4px;}
+  .prof-row input,.join-row input{height:36px;}
+  .prof-row .pill-btn{height:36px;}
+  .tpl-list{gap:6px;}
+  .data-status{font-size:.64rem; line-height:1.4;}
+  .home-top{margin-bottom:4px;}
+  .home-top .pill-btn{padding:4px 10px; font-size:.74rem;}
+  .panel-title{font-size:.92rem; margin-bottom:4px;}
+  .panel-title-row{margin-bottom:4px;}
+  .ver-row{margin-top:2px; font-size:.68rem;}
+  #pnTpl .hint{line-height:1.4;}
+}
+.theme-switcher{overflow-x:visible;}
+.theme-swatch{flex:1 1 0; width:auto; min-width:0; padding:8px 2px 10px;}
+.theme-swatch .dot{width:9px; height:9px;}
 </style>
 <script>try{var __s=JSON.parse(localStorage.getItem('tb_settings_v1')||'null');if(__s&&__s.skin)document.documentElement.setAttribute('data-skin',__s.skin);}catch(e){}</script>
 </head>
@@ -3840,6 +3878,8 @@ const TIPS_HTML = `
 
 /* ---------------- 更新履歴・遊び方 ---------------- */
 const CHANGELOG = [
+  {v:'2.2', d:'2026-12-16', items:[
+    '画面の見た目を整えました（グラデーションを単色に、余白と左端をそろえ、絵文字アイコンを線アイコンに）。ホーム画面がスクロールなしで収まるよう余白を詰め、設定のテーマ選択も横スクロールなしで全部見えるようにしました。']},
   {v:'2.2', d:'2026-12-13', items:[
     '出題モードに「🧮 計算」と「🔀 ミックス」を追加しました。ロビーのルールで選べます。計算は四則演算・暗算・フラッシュ計算系の問題を電卓式キーで答える対戦で、ミックスは単語と計算が交互に出ます。CPU対戦・ひとり対戦でも遊べます。']},
   {v:'2.1', d:'2026-12-04', items:[
