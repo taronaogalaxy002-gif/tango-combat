@@ -935,6 +935,56 @@ body.simple-mode #screen-game .g-choices.calc .calc-ans{font-size:1.6rem;}
 @media (max-height:650px){ .g-choices.calc{grid-auto-rows:38px;} }
 @media (max-height:560px){ .g-choices.calc{grid-auto-rows:34px;} .calc-key{font-size:1rem;} }
 
+
+/* ============ UI磨き込み 2026-12-16 (デザイン基準: 単色/余白8倍数/左端揃え/線アイコン/濃淡/控えめカード) ============ */
+/* 線アイコン */
+.lic{width:1em; height:1em; vertical-align:-.12em; flex:0 0 auto;}
+.seg button .lic{margin-right:4px;}
+/* 1: グラデーション -> 単色 (表紙再現テーマの地は残し、部品のグラデを単色化) */
+.sec-tile .sec-hard{background:var(--hard-c);}
+.g-q .ribbon{background:var(--hard-c);}
+.chip.hard{background:var(--hard-c);}
+.g-q.hard{background:var(--bg-elevated); border-color:var(--hard-b);}
+.g-strat .fill{background:var(--accent);}
+.ot-banner{background:rgba(179,38,30,.92);}
+.res-head.win{background:#1f8a4c;}
+.res-head.lose{background:#4a4f5c;}
+.res-head.draw{background:#3d6a99;}
+body.ot #screen-game{background:var(--bg);}
+/* 6+追加: カード控えめ・影は浮いている要素だけ・入れ子カードの枠を減らす */
+:root{--shadow:0 8px 24px rgba(0,0,0,.28);}
+.panel{padding:16px; margin-bottom:16px;}
+.start-btn{box-shadow:none;}
+.simple-stat-card{box-shadow:none;}
+.res-table{border:none; background:transparent; padding:0 8px;}
+.exp-pop-card{box-shadow:0 12px 32px rgba(0,0,0,.35);}
+/* 2: 余白を8の倍数へ (主要部品) */
+.screen{padding:24px 16px calc(24px + env(safe-area-inset-bottom));}
+.app-header{margin-bottom:16px;}
+.app-header h1{margin:0 0 8px;}
+.panel-title{margin:0 0 8px;}
+.panel-title-row{margin-bottom:8px;}
+.theme-switcher{gap:8px;}
+.direction-toggle{padding:4px; gap:4px;}
+.bulk-buttons{gap:8px;}
+.section-grid{gap:8px;}
+.sec-tile{padding:8px 16px; gap:8px;}
+.start-btn{margin-top:16px; padding:16px;}
+.stepper-row{padding:8px 0; gap:8px;}
+.data-status{margin:16px 0 0;}
+.xlink-btn{margin:16px 0; padding:16px;}
+.g-choices{gap:8px;}
+.g-choice{padding:8px; gap:8px;}
+.g-q{padding:16px;}
+.res-head{padding:16px 8px; margin-bottom:16px;}
+.sheet{padding:16px 16px calc(16px + var(--safe-bottom));}
+.dialog{padding:16px;}
+/* 3+追加: 左端揃え・長文の中央揃えを左へ (見出し/数値の中央は維持) */
+.panel-title,.hint,.data-status,.tips-body{text-align:left;}
+.ver-red{text-align:left;}
+.msg.sys{text-align:left;}
+/* 5: 強弱は濃淡で (補助文字の彩度を落とす) */
+:root, :root[data-skin="teppeki"]{--text-sub:#a89f92;}
 </style>
 <script>try{var __s=JSON.parse(localStorage.getItem('tb_settings_v1')||'null');if(__s&&__s.skin)document.documentElement.setAttribute('data-skin',__s.skin);}catch(e){}</script>
 </head>
@@ -955,7 +1005,7 @@ body.simple-mode #screen-game .g-choices.calc .calc-ans{font-size:1.6rem;}
       <p class="subtitle" id="appSubtitle">鉄壁2176語 ・ 2人でオンライン対戦</p>
     </header>
 
-    <a class="xlink-btn" href="https://taronaogalaxy002-gif.github.io/teppei-tango-app-fetch/" target="_blank" rel="noopener">📚 単語帳（フラッシュカード）で覚える</a>
+    <a class="xlink-btn" href="https://taronaogalaxy002-gif.github.io/teppei-tango-app-fetch/" target="_blank" rel="noopener"><svg class="lic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg> 単語帳（フラッシュカード）で覚える</a>
 
     <div class="panel" id="pnProfile">
       <h2 class="panel-title">プレイヤー</h2>
@@ -975,7 +1025,7 @@ body.simple-mode #screen-game .g-choices.calc .calc-ans{font-size:1.6rem;}
       </div>
       <button type="button" class="primary-btn wide" data-act="create" id="btnCreate">部屋を作る</button>
       <button type="button" class="solo-btn wide" data-act="solo" id="btnSolo">ひとりでCPUと対戦(通信なし)</button>
-      <button type="button" class="solo-btn wide" id="btnDiag">📊 語彙力診断(ひとりで・25問)</button>
+      <button type="button" class="solo-btn wide" id="btnDiag"><svg class="lic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3v18h18"/><path d="M8 17v-6M13 17V7M18 17v-9"/></svg> 語彙力診断(ひとりで・25問)</button>
     </div>
 
     <div class="panel" id="pnTpl">
@@ -3477,7 +3527,7 @@ const QV = {
       const box = $('qBox');
       box.className = 'g-q qen ' + QV.qSize(q.q, 'en') + (q.hard ? ' hard' : '');
       box.innerHTML = (q.hard ? `<span class="ribbon">★ 難問 ×${Sim.BAL.score.hardMul}</span>` : '')
-        + `<span class="g-q-text">${esc(q.q)}</span><span class="calc-cat">🧮 ${esc(q.cat)}</span><span class="q-no">${QZ.n}問目</span>`;
+        + `<span class="g-q-text">${esc(q.q)}</span><span class="calc-cat"><svg class="lic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="2" width="14" height="20" rx="2"/><path d="M8 6h8M8 11h.01M12 11h.01M16 11h.01M8 15h.01M12 15h.01M16 15h.01"/></svg> ${esc(q.cat)}</span><span class="q-no">${QZ.n}問目</span>`;
       QV.fitQ();
       const cb = $('choices');
       cb.classList.remove('resolved', 'oni'); cb.classList.add('calc', 'veil');
@@ -3493,7 +3543,7 @@ const QV = {
     const text = q.word[q.qField], box = $('qBox');
     box.className = 'g-q ' + (q.qField === 'en' ? 'qen' : 'qja') + ' ' + QV.qSize(text, q.qField) + (q.hard ? ' hard' : '');
     box.innerHTML = (q.hard ? `<span class="ribbon">★ 難単語 ×${Sim.BAL.score.hardMul}</span>` : '') + (QZ.listening
-      ? `<span class="g-q-text">🔊 リスニング</span><button type="button" class="q-replay" data-act="replay">🔊 もう一度聞く</button><span class="q-no">${QZ.n}問目</span>`
+      ? `<span class="g-q-text"><svg class="lic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5 6 9H2v6h4l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"/></svg> リスニング</span><button type="button" class="q-replay" data-act="replay"><svg class="lic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5 6 9H2v6h4l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"/></svg> もう一度聞く</button><span class="q-no">${QZ.n}問目</span>`
       : `<span class="g-q-text">${esc(text)}</span><span class="q-no">${QZ.n}問目</span>`);
     QV.fitQ();
     const cb = $('choices'); cb.classList.remove('resolved', 'calc', 'veil');
@@ -3567,7 +3617,7 @@ function expHtml(e, live){
   if(e.calc){
     h += `<div class="exp-main"><span class="exp-en">${esc(e.cq)}</span><span class="exp-ja">答え ${esc(e.ansDisp == null ? '' : e.ansDisp)}</span></div>`;
     if(e.gap) h += `<div class="exp-gap">⏱ ${esc(e.gap)}</div>`;
-    h += `<div class="exp-loc">🧮 計算・${esc(e.cat || '')}</div>`;
+    h += `<div class="exp-loc"><svg class="lic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="2" width="14" height="20" rx="2"/><path d="M8 6h8M8 11h.01M12 11h.01M16 11h.01M8 15h.01M12 15h.01M16 15h.01"/></svg> 計算・${esc(e.cat || '')}</div>`;
     return h;
   }
   h += `<div class="exp-main"><span class="exp-en">${esc(w.en)}</span><span class="exp-ja">${esc(w.ja)}</span></div>`;
@@ -4783,7 +4833,7 @@ const UI = {
   renderRules(){
     const pane = $('paneRules'), st = pane.scrollTop, R = G.rules, me = G.players[G.me];
     if(!R || !me) return;
-    const seg = (act, list, cur, extra) => `<div class="seg">${list.map(o => `<button type="button" class="${String(o.v) === String(cur) ? 'active' : ''}" data-act="${act}" data-v="${o.v}" ${o.dis ? 'disabled' : ''}>${esc(o.t)}</button>`).join('')}</div>`;
+    const seg = (act, list, cur, extra) => `<div class="seg">${list.map(o => `<button type="button" class="${String(o.v) === String(cur) ? 'active' : ''}" data-act="${act}" data-v="${o.v}" ${o.dis ? 'disabled' : ''}>${o.icon || ''}${esc(o.t)}</button>`).join('')}</div>`;
     const stepper = (key, label, min, max, step) => `
       <div class="stepper-row"><span class="stepper-label">${label}</span>
         <div class="stepper"><button type="button" data-act="step" data-key="${key}" data-d="-1" data-min="${min}" data-max="${max}" data-step="${step}" aria-label="減らす">−</button>
@@ -4812,7 +4862,7 @@ const UI = {
     </div>` : ''}
     <div class="panel"><h2 class="panel-title">ルール<small>どちらも変更できます</small></h2>
       <div class="row-label">出題モード</div>
-      ${seg('qmode', [{v:'word', t:'📚 単語'}, {v:'calc', t:'🧮 計算'}, {v:'mix', t:'🔀 ミックス'}], R.mode || 'word')}
+      ${seg('qmode', [{v:'word', t:'単語', icon:'<svg class="lic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>'}, {v:'calc', t:'計算', icon:'<svg class="lic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="2" width="14" height="20" rx="2"/><path d="M8 6h8M8 11h.01M12 11h.01M16 11h.01M8 15h.01M12 15h.01M16 15h.01"/></svg>'}, {v:'mix', t:'ミックス', icon:'<svg class="lic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 3h5v5M4 20 21 3M21 16v5h-5M15 15l6 6M4 4l5 5"/></svg>'}], R.mode || 'word')}
       <p class="hint">計算：四則演算・暗算・フラッシュ計算系の問題を電卓式キーで答えます（分数は 5/6、小数は 0.5、負の数は −3 のように入力）。ミックスは単語と計算が交互に出ます。計算だけのときは単語帳・出題方向・出題範囲の設定は使いません。</p>
       <div class="row-label">単語帳</div>
       ${seg('book', [{v:'teppeki', t:'鉄壁'}, {v:'target', t:'ターゲット1900'}, {v:'target1200', t:'ターゲット1200'}, {v:'target1000', t:'ターゲット1000'}, {v:'kobun315', t:'重要古文単語315'}, {v:'ex', t:'単熟語EX'}], R.book || 'teppeki')}
@@ -5306,7 +5356,7 @@ const Diag = {
     $('dgProg').textContent = '';
     $('dgBody').innerHTML = `
       <div class="panel">
-        <h2 class="panel-title">📊 語彙力診断</h2>
+        <h2 class="panel-title"><svg class="lic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3v18h18"/><path d="M8 17v-6M13 17V7M18 17v-9"/></svg> 語彙力診断</h2>
         <p style="font-size:.9rem; line-height:1.7;">ターゲット1200／1900・鉄壁・単熟語EX・パス単1級から、レベル別にランダムで<b>25問</b>出題するよ。英単語の意味を5択で答えてね。</p>
         <ul class="dg-rules">
           <li>1問の制限時間は<b>5秒</b>（問題が出てから1秒後に選択肢が表示される）</li>
